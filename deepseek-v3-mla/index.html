@@ -1,0 +1,1514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deconstructing DeepSeek-V3 inference cost</title>
+<meta name="description" content="A controlled PyTorch rebuild of Multi-Head Latent Attention, fine-grained MoE, and Multi-Token Prediction paired with a calibrated H800 serving roofline.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,300..700;1,8..60,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#263238; --muted:#66717C; --rule:#DDE2E6; --light:#F3F5F7;
+    --blue:#0072B2; --orange:#D55E00; --teal:#009E73; --purple:#CC79A7;
+    --paper:#FCFCFB; --max:800px;
+    --blue-faint:rgba(0,114,178,.07); --teal-faint:rgba(0,158,115,.07);
+    --orange-faint:rgba(213,94,0,.07); --purple-faint:rgba(204,121,167,.08);
+    --fig-bg:#F8F9FA; --fig-border:#E8ECEF;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; background:var(--paper); color:var(--ink);
+    font-family:"Source Serif 4", Georgia, "Times New Roman", serif;
+    font-size:17px; line-height:1.66; font-optical-sizing:auto;
+    -webkit-font-smoothing:antialiased;
+  }
+  .mono{font-family:"JetBrains Mono", ui-monospace, Menlo, monospace; font-size:.86em; letter-spacing:-.01em}
+  .wrap{max-width:var(--max); margin:0 auto; padding:0 28px}
+
+  /* --- header --- */
+  header{padding:74px 0 28px; border-top:3px solid var(--blue)}
+  .kicker{font-family:"JetBrains Mono",monospace; font-size:11px; letter-spacing:.16em;
+          text-transform:uppercase; color:var(--blue)}
+  h1{font-size:38px; line-height:1.15; letter-spacing:-.015em; margin:16px 0 10px; font-weight:600}
+  .sub{font-size:19px; color:var(--muted); font-style:italic; margin:0 0 22px}
+  .byline{font-size:14px; color:var(--muted)}
+  .byline a{color:var(--blue); text-decoration:none; border-bottom:1px solid rgba(0,114,178,.25)}
+  .byline a:hover{border-bottom-color:var(--blue)}
+  nav.top{display:flex; flex-wrap:wrap; gap:8px; margin-top:20px; font-size:13.5px}
+  nav.top a{color:var(--muted); text-decoration:none; padding:4px 12px; border-radius:20px;
+            border:1px solid transparent; transition:all .2s ease}
+  nav.top a:hover{color:var(--blue); background:var(--blue-faint); border-color:rgba(0,114,178,.15)}
+
+  /* --- sections --- */
+  section{padding:32px 0; border-top:1px solid var(--rule)}
+  section:first-of-type{border-top:none}
+  section:last-of-type{padding-bottom:10px}
+  h2{font-size:13px; font-family:"JetBrains Mono",monospace; letter-spacing:.14em;
+     text-transform:uppercase; color:var(--blue); margin:0 0 18px; font-weight:500}
+  h3{font-size:18px; margin:28px 0 10px; font-weight:600}
+  p{margin:0 0 14px}
+  .abstract{font-size:16.5px; color:#33403f}
+  .abstract strong{font-weight:600}
+  .lede{font-size:19px; color:var(--muted); font-style:italic}
+  code{font-family:"JetBrains Mono",monospace; font-size:.82em; background:var(--light);
+       border:1px solid var(--rule); border-radius:3px; padding:1px 4px}
+  ul{padding-left:22px}
+  li{margin-bottom:6px}
+
+  /* --- equations --- */
+  .eq{margin:22px 0; text-align:center; overflow-x:auto; font-size:1.05em}
+  .eq .katex{font-size:1.06em}
+  .eq + .eq{margin-top:-8px}
+  .katex-display{margin:.6em 0}
+
+  /* --- figures --- */
+  figure{margin:28px 0; padding:20px 20px 16px; background:var(--fig-bg); border:1px solid var(--fig-border);
+         border-radius:8px}
+  figure svg{width:100%; height:auto; display:block; overflow:visible}
+  figcaption{font-size:13px; color:var(--muted); line-height:1.5; margin-top:14px;
+             padding-top:12px; border-top:1px solid var(--fig-border)}
+  figcaption .fn{font-family:"JetBrains Mono",monospace; color:var(--blue); margin-right:6px; font-weight:500}
+
+  /* --- tables --- */
+  table{width:100%; border-collapse:collapse; font-size:14.5px; margin:20px 0;
+        font-variant-numeric:tabular-nums}
+  thead tr{border-bottom:2px solid var(--ink)}
+  th{text-align:left; font-weight:600; font-size:12px; letter-spacing:.06em; text-transform:uppercase;
+     color:var(--muted); padding:10px 10px 9px; border-bottom:none}
+  td{padding:9px 10px; border-bottom:1px solid var(--rule)}
+  tbody tr:last-child td{border-bottom:2px solid var(--ink)}
+  tbody tr:nth-child(even){background:rgba(0,0,0,.018)}
+  tbody tr{transition:background .15s ease}
+  tbody tr:hover{background:rgba(0,114,178,.04)}
+  th.n, td.n{text-align:right; font-family:"JetBrains Mono",monospace; font-size:13px}
+  th.n{font-family:"Source Serif 4", Georgia, serif; font-size:12px}
+  .hl{background:var(--teal-faint) !important; border-left:3px solid var(--teal)}
+  .hl td:first-child{padding-left:7px}
+
+  /* --- callouts --- */
+  .note{background:var(--light); border-radius:6px; padding:16px 18px 16px 22px; font-size:14.5px;
+        color:#3b4744; border-left:3px solid var(--blue)}
+  details{margin:14px 0}
+  summary{cursor:pointer; font-size:14px; color:var(--blue); font-family:"JetBrains Mono",monospace;
+          transition:color .15s}
+  summary:hover{color:var(--ink)}
+
+  /* --- code blocks --- */
+  pre{background:#1b2124; color:#e6ebee; padding:18px 20px 18px 24px; border-radius:6px; overflow-x:auto;
+      font-family:"JetBrains Mono",monospace; font-size:12.5px; line-height:1.7;
+      border-left:3px solid var(--blue)}
+
+  /* ---------- figure animation ---------- */
+  .js-anim .fig .edge{stroke:var(--ink); stroke-width:1.15; fill:none;
+             stroke-dasharray:var(--len,240); stroke-dashoffset:var(--len,240);
+             transition:stroke-dashoffset 1.1s cubic-bezier(.3,.8,.3,1)}
+  .js-anim .fig.in .edge{stroke-dashoffset:0}
+  .js-anim .fig .node{opacity:0; transform:translateY(6px); transition:opacity .5s ease, transform .5s ease}
+  .js-anim .fig.in .node{opacity:1; transform:none}
+  .js-anim .fig .bar{transform:scaleY(0); transform-origin:bottom; transform-box:fill-box;
+            transition:transform .9s cubic-bezier(.2,.8,.2,1)}
+  .js-anim .fig.in .bar{transform:scaleY(1)}
+  .js-anim .fig .trace{stroke-dasharray:var(--len,700); stroke-dashoffset:var(--len,700);
+              transition:stroke-dashoffset 1.3s ease .15s}
+  .js-anim .fig.in .trace{stroke-dashoffset:0}
+  .js-anim .fig .dot{opacity:0; transition:opacity .4s ease .25s}
+  .js-anim .fig.in .dot{opacity:1}
+  .js-anim .fig .cell{opacity:0; transition:opacity .4s ease}
+  .js-anim .fig.in .cell{opacity:1}
+  @media (prefers-reduced-motion: reduce){
+    .js-anim .fig .edge,.js-anim .fig .node,.js-anim .fig .bar,.js-anim .fig .trace,
+    .js-anim .fig .dot,.js-anim .fig .cell{transition:none; opacity:1; transform:none; stroke-dashoffset:0}
+  }
+  @media print{
+    .js-anim .fig .edge,.js-anim .fig .node,.js-anim .fig .bar,.js-anim .fig .trace,
+    .js-anim .fig .dot,.js-anim .fig .cell{opacity:1; transform:none; stroke-dashoffset:0}
+    figure{break-inside:avoid; border:1px solid #ccc}
+  }
+
+  /* ---------- interactive bits ---------- */
+  .controls{display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin:12px 0 4px;
+            font-size:13.5px; color:var(--muted); font-family:"JetBrains Mono",monospace;
+            background:var(--paper); padding:10px 14px; border-radius:6px; border:1px solid var(--fig-border)}
+  input[type=range]{-webkit-appearance:none; appearance:none; width:190px; height:6px;
+    background:var(--rule); border-radius:3px; outline:none}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none; appearance:none; width:18px; height:18px;
+    background:#fff; border:2px solid var(--blue); border-radius:50%; cursor:pointer;
+    box-shadow:0 1px 3px rgba(0,0,0,.15); transition:box-shadow .15s}
+  input[type=range]::-webkit-slider-thumb:hover{box-shadow:0 1px 6px rgba(0,114,178,.35)}
+  input[type=range]::-moz-range-thumb{width:18px; height:18px; background:#fff; border:2px solid var(--blue);
+    border-radius:50%; cursor:pointer}
+  input[type=range]::-moz-range-track{height:6px; background:var(--rule); border-radius:3px}
+  .readout{color:var(--ink); font-size:12.5px; line-height:1.5}
+  .readout b{color:var(--blue); font-weight:500}
+  .readout .tag-teal{color:var(--teal); font-weight:600}
+  .readout .tag-orange{color:var(--orange); font-weight:600}
+
+  /* --- footer --- */
+  footer{padding:40px 0 70px; font-size:13px; color:var(--muted); text-align:center;
+         border-top:1px solid var(--rule)}
+  footer a{color:var(--blue)}
+
+  .svgtext{font-family:"Source Serif 4", Georgia, serif; fill:var(--ink)}
+  .svgmono{font-family:"JetBrains Mono", monospace; fill:var(--muted)}
+  .svglabel{font-family:"JetBrains Mono", monospace; font-size:10px}
+  .gridline{stroke:var(--rule); stroke-width:0.8; stroke-dasharray:3 4}
+
+  @media (max-width:640px){
+    h1{font-size:30px} body{font-size:16px} header{padding:48px 0 24px}
+    figure{padding:14px 12px 12px}
+    table{font-size:13px}
+    th, td{padding:7px 6px}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="kicker">Technical report · November 2026</div>
+    <h1>Deconstructing DeepSeek-V3 inference cost</h1>
+    <p class="sub">A controlled PyTorch rebuild of MLA, fine-grained MoE, and MTP alongside an H800 serving roofline</p>
+    <div class="byline">
+      Pasan Gimhana ·
+      <a href="../">all research</a> ·
+      <a href="#repro">code</a> ·
+      <a href="#appendix">sources</a>
+    </div>
+    <nav class="top">
+      <a href="#abstract">Abstract</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#kv-cache">KV Cache</a>
+      <a href="#decode">Decode &amp; MoE</a>
+      <a href="#mtp">MTP</a>
+      <a href="#economics">Economics</a>
+      <a href="#limits">Limitations</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="abstract">
+  <h2>Abstract</h2>
+  <p class="abstract">
+    Autoregressive language model decoding is bounded by memory bandwidth and memory capacity: generating each output
+    token requires streaming active weights and every active sequence's KV cache out of HBM, so serving cost per token
+    is governed by the concurrent batch size that fits within device memory at the target per-user latency. This report
+    isolates and evaluates the three architectural mechanisms behind DeepSeek-V3's serving efficiency:
+    <strong>Multi-Head Latent Attention (MLA) with weight absorption</strong>, <strong>fine-grained routed plus shared
+    Mixture-of-Experts (MoE)</strong>, and <strong>Multi-Token Prediction (MTP)</strong>.
+  </p>
+  <p class="abstract">
+    We separate direct empirical measurements from full-scale serving projections. On a controlled PyTorch
+    micro-architecture (8 layers, width 768, 12 heads, FP16 on Apple MPS) with exact fp32 equivalence verified to
+    \(\le 1.61 \times 10^{-6}\), MLA reduces KV cache per token by <strong>5.33&times;</strong> relative to MHA
+    (4.5 vs 24.0 KiB/token), lifting maximum concurrent batch under a fixed 2.0 GiB KV budget by <strong>5.40&times;</strong>
+    (42 to 227 sequences) and decode throughput by <strong>2.44&times;</strong> (1,165 to 2,844 tok/s). Fine-grained MoE
+    (378M total / 104M active) outperforms an equal-total-parameter dense model by <strong>1.87&times;</strong> end-to-end
+    at batch 512 and <strong>6.44&times;</strong> on the FFN layer at 4,096 tokens, while trailing an equal-active dense
+    model (0.60&times;) on a single device because per-expert batch sizes remain too small to amortise dispatch overhead.
+  </p>
+  <p class="abstract">
+    Pairing these verified mechanisms with a calibrated H800 roofline anchored to DeepSeek's published production telemetry
+    ($87,072/day across 226.75 average 8&times;H800 nodes serving 168B output and 608B input tokens) decomposes an
+    all-in serving cost reduction of <strong>51.6&times;</strong>: from <strong>$26.75</strong> to <strong>$0.52</strong>
+    per million output tokens. The model highlights two regime boundaries: MoE and MLA require wide expert-parallel
+    batching (EP144, ~793 tokens/expert/step) to transition decode from memory-bound to compute-bound, and once
+    compute-bound at the latency SLO, MTP speculative verification buys per-user speed headroom rather than marginal
+    cluster cost reduction.
+  </p>
+</section>
+
+<section id="intro">
+  <h2>1 · Introduction</h2>
+  <p class="lede">Serving cost per token is the ratio of hardware rental rate to sustained cluster throughput:
+  with commodity GPU-hour pricing fixed, cost collapses only when each weight read amortises over hundreds of
+  concurrent tokens.</p>
+  <p>In standard transformer decoding, two structural bottlenecks block high-batch amortisation. First, dense
+  feed-forward blocks activate every parameter for every token, coupling model capacity directly to compute and
+  weight-bandwidth demand. Second, per-head key-value caches scale linearly with layer count, head count, and context
+  length, exhausting HBM long before tensor cores saturate. On a 671B-parameter model with standard multi-head
+  attention, a single 4,989-token conversation consumes nearly 20 GB of KV cache in BF16.</p>
+  <p>DeepSeek-V3 addresses both limits simultaneously through three architectural primitives (MLA, DeepSeekMoE, and MTP)
+  and three systems layers (EP144 expert parallelism with data-parallel attention, FP8 GEMMs, and distributed on-disk
+  prefix caching). Published telemetry from February 2025 reports an all-in raw GPU cost of $0.518 per million output
+  tokens ($0.300/M decode plus $0.060/M effective prefill across 3.62 input tokens per output token).</p>
+  <p>To examine how these mechanisms behave without conflating architectural mechanics with datacenter deployment
+  artifacts, we build a single configurable PyTorch transformer (<code>mini-deepseek</code>) implementing MHA, GQA,
+  naive and weight-absorbed MLA, dense SwiGLU, and fine-grained routed plus shared MoE. Every empirical metric in
+  Sections 2 through 6 is measured directly on controlled hardware using random weights (isolating memory, batching,
+  and kernel dynamics from model quality). Section 7 then projects the verified architectural formulas into a
+  calibrated H800 roofline to quantify how each layer compounds at production scale.</p>
+</section>
+
+<section id="architecture">
+  <h2>2 · Architecture and mechanisms</h2>
+
+  <figure class="fig" id="fig-arch">
+    <svg viewBox="0 0 920 348" role="img" aria-label="Schematic contrasting standard MHA/GQA KV caching with DeepSeek-V3 absorbed MLA, fine-grained MoE, and MTP">
+      <defs>
+        <marker id="ah-ink" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5"
+                orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+          <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="var(--ink)"/>
+        </marker>
+        <marker id="ah-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5"
+                orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+          <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="var(--blue)"/>
+        </marker>
+        <marker id="ah-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5"
+                orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+          <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="var(--teal)"/>
+        </marker>
+      </defs>
+
+      <!-- ROW 1: Standard MHA / GQA path -->
+      <rect x="6" y="8" width="908" height="92" rx="8" fill="var(--orange-faint)" stroke="rgba(213,94,0,.22)" stroke-width="1"/>
+      <g class="node">
+        <circle cx="24" cy="26" r="9" fill="var(--orange)" opacity=".9"/>
+        <text x="24" y="30" font-size="10.5" font-weight="600" text-anchor="middle" fill="#fff" font-family="JetBrains Mono, monospace">A</text>
+        <text class="svgmono" x="40" y="30" font-size="11" font-weight="500" fill="var(--orange)">STANDARD MHA / GQA DECODE PATH (PER-HEAD HBM CACHE)</text>
+      </g>
+
+      <g class="node">
+        <rect x="20" y="44" width="74" height="42" rx="5" fill="#fff" stroke="var(--rule)" stroke-width="1"/>
+        <text class="svgtext" x="57" y="64" font-size="13" font-weight="600" text-anchor="middle" font-style="italic">h<tspan font-size="9" dy="3" font-style="normal">t</tspan></text>
+        <text class="svgmono" x="57" y="80" font-size="9.5" text-anchor="middle">hidden</text>
+      </g>
+      <g class="node">
+        <rect x="124" y="44" width="128" height="42" rx="5" fill="#fff" stroke="var(--rule)" stroke-width="1"/>
+        <text class="svgtext" x="188" y="63" font-size="12.5" font-weight="600" text-anchor="middle">W<tspan font-size="9" dy="3">Q</tspan><tspan dy="-3">, W</tspan><tspan font-size="9" dy="3">K</tspan><tspan dy="-3">, W</tspan><tspan font-size="9" dy="3">V</tspan></text>
+        <text class="svgmono" x="188" y="79" font-size="9.5" text-anchor="middle">full head proj.</text>
+      </g>
+      <g class="node">
+        <rect x="284" y="42" width="332" height="46" rx="5" fill="rgba(213,94,0,.13)" stroke="rgba(213,94,0,.45)" stroke-width="1.2"/>
+        <text class="svgtext" x="450" y="62" font-size="13" font-weight="600" text-anchor="middle" fill="var(--ink)">HBM KV Cache: [K<tspan font-size="9" dy="3">1..H</tspan><tspan dy="-3">, V</tspan><tspan font-size="9" dy="3">1..H</tspan><tspan dy="-3">] per layer</tspan></text>
+        <text class="svgmono" x="450" y="79" font-size="10" text-anchor="middle" fill="var(--orange)">V3-as-MHA: 3.81 MiB/tok (19.9 GB @ 4,989 ctx)</text>
+      </g>
+      <g class="node">
+        <rect x="648" y="44" width="250" height="42" rx="5" fill="#fff" stroke="var(--rule)" stroke-width="1"/>
+        <text class="svgtext" x="773" y="63" font-size="12.5" font-weight="600" text-anchor="middle">softmax(q Kᵀ) V → W<tspan font-size="9" dy="3">O</tspan></text>
+        <text class="svgmono" x="773" y="79" font-size="9.5" text-anchor="middle">streams full K,V every step</text>
+      </g>
+
+      <path class="edge" style="--len:40" d="M94 65 H122" marker-end="url(#ah-ink)"/>
+      <path class="edge" style="--len:40" d="M252 65 H282" marker-end="url(#ah-ink)"/>
+      <path class="edge" style="--len:40" d="M616 65 H646" marker-end="url(#ah-ink)"/>
+
+      <!-- ROW 2: DeepSeek-V3 Block (MLA + MoE + MTP) -->
+      <!-- Panel B1: Absorbed MLA -->
+      <rect x="6" y="114" width="526" height="202" rx="8" fill="var(--blue-faint)" stroke="rgba(0,114,178,.22)" stroke-width="1"/>
+      <g class="node">
+        <circle cx="24" cy="132" r="9" fill="var(--blue)" opacity=".9"/>
+        <text x="24" y="136" font-size="10.5" font-weight="600" text-anchor="middle" fill="#fff" font-family="JetBrains Mono, monospace">B</text>
+        <text class="svgmono" x="40" y="136" font-size="11" font-weight="500" fill="var(--blue)">MLA WITH WEIGHT ABSORPTION (LATENT-SPACE DECODE)</text>
+      </g>
+
+      <!-- Input h_t -->
+      <g class="node">
+        <rect x="18" y="196" width="52" height="44" rx="5" fill="#fff" stroke="var(--rule)" stroke-width="1"/>
+        <text class="svgtext" x="44" y="216" font-size="13" font-weight="600" text-anchor="middle" font-style="italic">h<tspan font-size="9" dy="3" font-style="normal">t</tspan></text>
+        <text class="svgmono" x="44" y="232" font-size="9" text-anchor="middle">norm</text>
+      </g>
+
+      <!-- Upper branch: Absorbed query -->
+      <g class="node">
+        <rect x="94" y="152" width="166" height="46" rx="5" fill="#fff" stroke="rgba(0,114,178,.35)" stroke-width="1"/>
+        <text class="svgtext" x="177" y="172" font-size="12.5" font-weight="600" text-anchor="middle">q̃<tspan font-size="9" dy="3">t,h</tspan><tspan dy="-3"> = W</tspan><tspan font-size="9" dy="3">UK,h</tspan><tspan dy="-3">ᵀ q</tspan><tspan font-size="9" dy="3">C</tspan></text>
+        <text class="svgmono" x="177" y="189" font-size="9.5" text-anchor="middle" fill="var(--blue)">W_UK absorbed into Q (+ q_R)</text>
+      </g>
+
+      <!-- Lower branch: Down-projection + Latent cache -->
+      <g class="node">
+        <rect x="94" y="214" width="90" height="44" rx="5" fill="#fff" stroke="var(--rule)" stroke-width="1"/>
+        <text class="svgtext" x="139" y="234" font-size="12.5" font-weight="600" text-anchor="middle">W<tspan font-size="9" dy="3">DKV</tspan></text>
+        <text class="svgmono" x="139" y="250" font-size="9" text-anchor="middle">RMSNorm+RoPE</text>
+      </g>
+      <g class="node">
+        <rect x="200" y="210" width="132" height="54" rx="5" fill="rgba(0,114,178,.15)" stroke="var(--blue)" stroke-width="1.3"/>
+        <text class="svgtext" x="266" y="230" font-size="12.5" font-weight="600" text-anchor="middle">Latent Cache</text>
+        <text class="svgmono" x="266" y="245" font-size="10" text-anchor="middle" fill="var(--ink)">[ c_KV | k_rope ]</text>
+        <text class="svgmono" x="266" y="258" font-size="9" text-anchor="middle" fill="var(--blue)">68.6 KiB/tok (57× smaller)</text>
+      </g>
+
+      <!-- Latent Attention + Output Absorption -->
+      <g class="node">
+        <rect x="352" y="156" width="166" height="58" rx="5" fill="#fff" stroke="var(--blue)" stroke-width="1.2"/>
+        <text class="svgtext" x="435" y="177" font-size="12.5" font-weight="600" text-anchor="middle">Latent Attention</text>
+        <text class="svgmono" x="435" y="193" font-size="9.5" text-anchor="middle" fill="var(--ink)">softmax(q̃·c + q_R·k_R) c</text>
+        <text class="svgmono" x="435" y="207" font-size="9" text-anchor="middle" fill="var(--blue)">never materialises K or V</text>
+      </g>
+      <g class="node">
+        <rect x="352" y="230" width="166" height="44" rx="5" fill="#fff" stroke="rgba(0,114,178,.35)" stroke-width="1"/>
+        <text class="svgtext" x="435" y="250" font-size="12.5" font-weight="600" text-anchor="middle">W<tspan font-size="9" dy="3">O</tspan><tspan dy="-3"> (W</tspan><tspan font-size="9" dy="3">UV,h</tspan><tspan dy="-3"> o</tspan><tspan font-size="9" dy="3">lat</tspan><tspan dy="-3">)</tspan></text>
+        <text class="svgmono" x="435" y="266" font-size="9.5" text-anchor="middle" fill="var(--blue)">W_UV absorbed into out</text>
+      </g>
+
+      <!-- Footnote inside MLA box -->
+      <g class="node">
+        <text class="svgmono" x="18" y="302" font-size="9.5">Exact fp32 equivalence verified: max |absorbed - naive| = 8.34e-7 (decode)</text>
+      </g>
+
+      <!-- Edges inside MLA -->
+      <path class="edge" style="--len:60" d="M70 212 C82 212, 80 175, 92 175" marker-end="url(#ah-blue)"/>
+      <path class="edge" style="--len:50" d="M70 224 C82 224, 80 236, 92 236" marker-end="url(#ah-ink)"/>
+      <path class="edge" style="--len:30" d="M184 236 H198" marker-end="url(#ah-ink)"/>
+      <path class="edge" style="--len:110" d="M260 175 H350" marker-end="url(#ah-blue)"/>
+      <path class="edge" style="--len:70" d="M332 230 C344 230, 340 194, 350 194" marker-end="url(#ah-blue)"/>
+      <path class="edge" style="--len:30" d="M435 214 V228" marker-end="url(#ah-blue)"/>
+
+      <!-- Panel B2: DeepSeekMoE -->
+      <rect x="546" y="114" width="222" height="202" rx="8" fill="var(--teal-faint)" stroke="rgba(0,158,115,.25)" stroke-width="1"/>
+      <g class="node">
+        <circle cx="564" cy="132" r="9" fill="var(--teal)" opacity=".9"/>
+        <text x="564" y="136" font-size="10.5" font-weight="600" text-anchor="middle" fill="#fff" font-family="JetBrains Mono, monospace">C</text>
+        <text class="svgmono" x="580" y="136" font-size="11" font-weight="500" fill="var(--teal)">DEEPSEEKMOE FFN</text>
+      </g>
+
+      <g class="node">
+        <rect x="560" y="152" width="194" height="36" rx="5" fill="#fff" stroke="var(--rule)" stroke-width="1"/>
+        <text class="svgtext" x="657" y="169" font-size="12" font-weight="600" text-anchor="middle">Sigmoid Router (top-K)</text>
+        <text class="svgmono" x="657" y="182" font-size="9" text-anchor="middle">micro: 6/64 · V3: 8/256</text>
+      </g>
+      <g class="node">
+        <rect x="560" y="200" width="94" height="58" rx="5" fill="rgba(0,158,115,.14)" stroke="var(--teal)" stroke-width="1.2"/>
+        <text class="svgtext" x="607" y="220" font-size="11.5" font-weight="600" text-anchor="middle">Routed</text>
+        <text class="svgmono" x="607" y="235" font-size="9" text-anchor="middle" fill="var(--ink)">sparse SwiGLU</text>
+        <text class="svgmono" x="607" y="249" font-size="8.8" text-anchor="middle" fill="var(--teal)">EP144: 2/GPU</text>
+      </g>
+      <g class="node">
+        <rect x="662" y="200" width="92" height="58" rx="5" fill="#fff" stroke="rgba(0,158,115,.4)" stroke-width="1"/>
+        <text class="svgtext" x="708" y="220" font-size="11.5" font-weight="600" text-anchor="middle">Shared</text>
+        <text class="svgmono" x="708" y="235" font-size="9" text-anchor="middle" fill="var(--ink)">always active</text>
+        <text class="svgmono" x="708" y="249" font-size="8.8" text-anchor="middle" fill="var(--teal)">micro: 2 · V3: 1</text>
+      </g>
+      <g class="node">
+        <rect x="560" y="270" width="194" height="34" rx="5" fill="#fff" stroke="var(--rule)" stroke-width="1"/>
+        <text class="svgtext" x="657" y="286" font-size="11.5" font-weight="600" text-anchor="middle">Weighted Sum + Residual</text>
+        <text class="svgmono" x="657" y="298" font-size="9" text-anchor="middle">V3: 37.5B active / 671B total</text>
+      </g>
+
+      <path class="edge" style="--len:60" d="M518 252 C536 252, 536 170, 558 170" marker-end="url(#ah-teal)"/>
+      <path class="edge" style="--len:30" d="M607 188 V198" marker-end="url(#ah-teal)"/>
+      <path class="edge" style="--len:30" d="M708 188 V198" marker-end="url(#ah-teal)"/>
+      <path class="edge" style="--len:30" d="M607 258 V268" marker-end="url(#ah-teal)"/>
+      <path class="edge" style="--len:30" d="M708 258 V268" marker-end="url(#ah-teal)"/>
+
+      <!-- Panel B3: MTP -->
+      <rect x="782" y="114" width="132" height="202" rx="8" fill="var(--purple-faint)" stroke="rgba(204,121,167,.35)" stroke-width="1"/>
+      <g class="node">
+        <circle cx="800" cy="132" r="9" fill="var(--purple)" opacity=".95"/>
+        <text x="800" y="136" font-size="10.5" font-weight="600" text-anchor="middle" fill="#fff" font-family="JetBrains Mono, monospace">D</text>
+        <text class="svgmono" x="815" y="136" font-size="11" font-weight="500" fill="var(--purple)">MTP HEAD</text>
+      </g>
+
+      <g class="node">
+        <rect x="794" y="156" width="108" height="52" rx="5" fill="#fff" stroke="var(--rule)" stroke-width="1"/>
+        <text class="svgtext" x="848" y="177" font-size="12" font-weight="600" text-anchor="middle">LM Head</text>
+        <text class="svgmono" x="848" y="194" font-size="9.5" text-anchor="middle">token t+1</text>
+      </g>
+      <g class="node">
+        <rect x="794" y="222" width="108" height="62" rx="5" fill="rgba(204,121,167,.16)" stroke="var(--purple)" stroke-width="1.2"/>
+        <text class="svgtext" x="848" y="242" font-size="12" font-weight="600" text-anchor="middle">MTP Draft</text>
+        <text class="svgmono" x="848" y="257" font-size="9.5" text-anchor="middle" fill="var(--ink)">token t+2</text>
+        <text class="svgmono" x="848" y="272" font-size="8.8" text-anchor="middle" fill="var(--purple)">p_acc 85-90%</text>
+      </g>
+
+      <path class="edge" style="--len:60" d="M754 287 C772 287, 772 182, 792 182" marker-end="url(#ah-ink)"/>
+      <path class="edge" style="--len:50" d="M754 287 C772 287, 772 252, 792 252" marker-end="url(#ah-ink)"/>
+
+      <!-- Bottom caption note -->
+      <g class="node">
+        <text class="svgmono" x="8" y="336" font-size="10">All three mechanisms target distinct bottlenecks: MLA shrinks HBM cache, MoE decouples FLOPs from capacity, MTP verifies 2 tokens/step.</text>
+      </g>
+    </svg>
+    <figcaption><span class="fn">Figure 1</span>Architectural contrast between standard MHA/GQA decoding (panel A) and the
+    DeepSeek-V3 inference path (panels B through D). Weight absorption folds \(W_{UK}\) into queries and \(W_{UV}\) into
+    the output projection so decode reads only the compressed latent vector \([c_t^{KV};\, k_t^R]\).</figcaption>
+  </figure>
+
+  <h3>2.1 Multi-Head Latent Attention and weight absorption</h3>
+  <p>Standard multi-head attention (MHA) stores full per-head keys and values for every past token. Grouped-query
+  attention (GQA) reduces cache footprint by sharing KV heads across query groups, trading away per-head key/value
+  diversity. MLA instead projects each token hidden state \(h_t \in \mathbb{R}^{d}\) into a low-rank shared KV latent
+  vector \(c_t^{KV} \in \mathbb{R}^{d_c}\) paired with a single decoupled Rotary Position Embedding (RoPE) key
+  \(k_t^R \in \mathbb{R}^{d_R}\) shared across all \(H\) heads:</p>
+
+  <div class="eq">$$c_t^{KV} = \mathrm{RMSNorm}(W_{DKV} h_t) \in \mathbb{R}^{d_c}, \qquad k_t^R = \mathrm{RoPE}(W_{KR} h_t) \in \mathbb{R}^{d_R}$$</div>
+
+  <p>Only the concatenated vector \([c_t^{KV};\, k_t^R] \in \mathbb{R}^{d_c + d_R}\) enters the KV cache. During
+  prefill, per-head non-positional keys \(k_{t,h}^C = W_{UK,h} c_t^{KV}\) and values \(v_{t,h} = W_{UV,h} c_t^{KV}\) can
+  be materialised explicitly. During autoregressive decode, reconstructing per-head \(K\) and \(V\) for every cached
+  token would negate the memory-bandwidth benefit. Instead, associativity of matrix multiplication allows both
+  up-projections to be absorbed into the query and output projections:</p>
+
+  <div class="eq">$$(q_{t,h}^C)^{\top} k_{j,h}^C = (q_{t,h}^C)^{\top} (W_{UK,h} c_j^{KV}) = (W_{UK,h}^{\top} q_{t,h}^C)^{\top} c_j^{KV} = \tilde{q}_{t,h}^{\top} c_j^{KV}$$</div>
+  <div class="eq">$$o_{t,h} = \sum_{j \le t} p_{t,j}^{(h)}\, v_{j,h} = W_{UV,h} \left(\sum_{j \le t} p_{t,j}^{(h)}\, c_j^{KV}\right), \qquad \text{out}_t = W_O \left[\,\bigoplus_{h=1}^{H} W_{UV,h}\, o_{t,h}^{\text{lat}}\,\right]$$</div>
+
+  <p>Because RoPE is position-dependent and non-commutative with \(W_{UK,h}\), MLA decouples positional information
+  into \(q_{t,h}^R\) and \(k_j^R\) so attention logits compute directly in latent space as
+  \(s_{t,j}^{(h)} = (\tilde{q}_{t,h}^{\top} c_j^{KV} + (q_{t,h}^R)^{\top} k_j^R) / \sqrt{d_h + d_R}\). Every query head
+  thus behaves as a multi-query group attending over a single shared KV vector of width \(d_c + d_R\). Our
+  micro-architecture retains full-rank queries (as in DeepSeek-V2-Lite), which leaves the KV cache layout and absorbed
+  decode path identical to DeepSeek-V3.</p>
+
+  <h3>2.2 Fine-grained DeepSeekMoE</h3>
+  <p>DeepSeekMoE replaces a monolithic SwiGLU block with \(E\) fine-grained routed experts of narrow hidden width
+  \(d_{\text{exp}}\) plus \(S\) always-active shared experts. For each token representation \(x\), a sigmoid router
+  selects the top-\(K\) experts and renormalises their weights:</p>
+
+  <div class="eq">$$g_i(x) = \frac{\sigma(r_i^{\top} x)}{\sum_{j \in \mathrm{TopK}(x)} \sigma(r_j^{\top} x)} \quad \text{for } i \in \mathrm{TopK}(x)$$</div>
+  <div class="eq">$$y(x) = \sum_{i \in \mathrm{TopK}(x)} g_i(x)\, \mathrm{FFN}_i(x) + \sum_{s=1}^{S} \mathrm{FFN}_s^{\text{shared}}(x)$$</div>
+
+  <p>In DeepSeek-V3, 58 of 61 layers are MoE layers with \(E = 256\) routed experts, \(K = 8\) active per token, and
+  \(S = 1\) shared expert (\(d_{\text{exp}} = 2,048\)). Total parameter count is 671.0B (653.9B routed, 17.1B
+  non-routed), while active parameters per token drop to 37.5B. Active FFN compute scales with \((K + S) d_{\text{exp}}\),
+  whereas memory capacity must still hold all \(E + S\) experts across the serving cluster. Our rebuild implements two
+  exact dispatch backends: a sorted padded grouped GEMM (<code>bmm</code>, executing three batched matmuls across all
+  experts) and a sorted per-expert loop (<code>loop</code>).</p>
+
+  <h3>2.3 Multi-Token Prediction (MTP)</h3>
+  <p>DeepSeek-V3 trains an auxiliary MTP head that predicts token \(t + 2\) conditioned on token \(t + 1\). At
+  inference time, this head acts as an integrated single-step speculative drafter: each decode iteration evaluates
+  \(m = 2\) tokens per sequence in parallel (the current token plus one draft token). If the draft is accepted with
+  probability \(p_{\text{acc}}\) (reported at 85 to 90% in DeepSeek-V3 &sect;5.4.3), expected tokens committed per step
+  are \(1 + p_{\text{acc}}\) (roughly 1.8&times;), yielding net throughput speedup:</p>
+
+  <div class="eq">$$S_{\mathrm{MTP}}(B) = \frac{1 + p_{\mathrm{acc}}}{t_{\mathrm{step}}(B,\, T=2) \,/\, t_{\mathrm{step}}(B,\, T=1)}$$</div>
+
+  <p>When decode is memory-bandwidth bound (small batch), loading model weights and KV cache dominates step latency,
+  so verifying a second token adds minimal time (\(t_2 / t_1 \approx 1.0\) to \(1.2\)). When decode becomes compute-bound
+  at high batch sizes, \(t_2 / t_1\) approaches 2.0 and speculative speedup compresses toward unity.</p>
+
+  <h3>2.4 Numerical equivalence verification</h3>
+  <p>Before benchmarking, all architectural paths were verified in fp32 on CPU (<code>test_model.py</code>, 2-layer
+  verification config: \(d = 256\), 8 heads, \(d_c = 128\), \(d_R = 16\), 16 experts top-4 + 1 shared). Absorbed MLA
+  matches explicit K/V decompression to floating-point rounding tolerance, incremental cached decoding matches full
+  sequence forwards across every attention and FFN combination, and both MoE dispatch implementations agree identically.</p>
+
+  <table>
+    <thead>
+      <tr><th>Equivalence test (fp32, CPU)</th><th>Status</th><th class="n">max |diff|</th></tr>
+    </thead>
+    <tbody>
+      <tr class="hl"><td>MLA absorbed vs naive decompression (full forward)</td><td>PASS</td><td class="n">9.54e-07</td></tr>
+      <tr class="hl"><td>MLA absorbed vs naive decompression (cached decode step)</td><td>PASS</td><td class="n">8.34e-07</td></tr>
+      <tr><td>KV-cache incremental decode vs full forward (MHA / Dense)</td><td>PASS</td><td class="n">7.75e-07</td></tr>
+      <tr><td>KV-cache incremental decode vs full forward (GQA / Dense)</td><td>PASS</td><td class="n">8.94e-07</td></tr>
+      <tr><td>KV-cache incremental decode vs full forward (MLA / Dense)</td><td>PASS</td><td class="n">9.54e-07</td></tr>
+      <tr><td>KV-cache incremental decode vs full forward (MLA / MoE)</td><td>PASS</td><td class="n">1.61e-06</td></tr>
+      <tr><td>MoE padded grouped GEMM (<code>bmm</code>) vs <code>loop</code> dispatch</td><td>PASS</td><td class="n">0.00e+00</td></tr>
+      <tr><td>MoE dispatch vs explicit per-token reference</td><td>PASS</td><td class="n">6.85e-07</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="setup">
+  <h2>3 · Experimental setup</h2>
+  <p>All empirical benchmarks execute on an Apple M4 system (16 GB unified memory, macOS 15.5, PyTorch 2.14.1, MPS
+  backend, FP16). To preserve DeepSeek-V3's internal aspect ratios on a single device, the micro-architecture uses
+  8 layers, hidden width \(d = 768\), \(H = 12\) heads of dimension \(d_h = 64\), and vocabulary 32,000. GQA uses
+  \(H_{kv} = 3\) KV heads (4:1 grouping, matching Llama-3-8B). MLA sets \(d_c = 256 = 4\, d_h\) and
+  \(d_R = 32 = d_h / 2\), matching the exact compression ratios of DeepSeek-V2/V3 (\(512 = 4 \times 128\),
+  \(64 = 128 / 2\)). MoE uses 64 routed experts (\(d_{\text{exp}} = 256 = d_{\text{ff}} / 8\)), top-6 routing, and
+  2 shared experts. An equal-total-parameter dense baseline (<code>dense_big_mla</code>) sets
+  \(d_{\text{ff}} = (64 + 2) \times 256 = 16,896\).</p>
+
+  <table>
+    <thead>
+      <tr><th>Configuration</th><th>Attention</th><th>FFN</th><th class="n">Total params</th><th class="n">Active params</th><th class="n">GFLOP/tok</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>dense_mha</code></td><td>MHA (12 KV heads)</td><td>Dense SwiGLU</td><td class="n">105.8M</td><td class="n">105.8M</td><td class="n">0.21</td></tr>
+      <tr><td><code>dense_gqa</code></td><td>GQA (3 KV heads, 4:1)</td><td>Dense SwiGLU</td><td class="n">98.7M</td><td class="n">98.7M</td><td class="n">0.20</td></tr>
+      <tr class="hl"><td><code>dense_mla</code></td><td>MLA (\(d_c=256,\, d_R=32\))</td><td>Dense SwiGLU</td><td class="n">103.6M</td><td class="n">103.6M</td><td class="n">0.212</td></tr>
+      <tr class="hl"><td><code>moe_mla</code></td><td>MLA (\(d_c=256,\, d_R=32\))</td><td>MoE (64e top-6 + 2 sh.)</td><td class="n">377.7M</td><td class="n">104.0M</td><td class="n">0.212</td></tr>
+      <tr><td><code>dense_big_mla</code></td><td>MLA (\(d_c=256,\, d_R=32\))</td><td>Dense (\(d_{\text{ff}}=16,896\))</td><td class="n">377.3M</td><td class="n">377.3M</td><td class="n">0.759</td></tr>
+    </tbody>
+  </table>
+
+  <p><strong>Timing and memory protocol.</strong> Every latency measurement runs warmup steps followed by 3 blocks of
+  7 timed iterations (21 steps total), reporting the minimum of the three block medians to suppress OS jitter.
+  Memory-budgeted decode sweeps enforce a 2.0 GiB KV cache budget at context length 2,048 tokens and skip configurations
+  exceeding a 3.5 GiB hard cap to avoid unified-memory paging artifacts. Weights are randomly initialised; benchmarks
+  isolate systems behaviour (memory footprint, batch scaling, kernel cost) rather than statistical quality.</p>
+</section>
+
+<section id="kv-cache">
+  <h2>4 · KV cache compression and memory capacity</h2>
+  <p>For \(L\) transformer layers and element width \(b\) bytes (2 bytes in FP16/BF16), KV cache bytes stored per token
+  are given analytically by:</p>
+
+  <div class="eq">$$\mathrm{KV}_{\mathrm{MHA}} = 2 L H d_h b, \qquad \mathrm{KV}_{\mathrm{GQA}} = 2 L H_{kv} d_h b, \qquad \mathrm{KV}_{\mathrm{MLA}} = L (d_c + d_R) b$$</div>
+
+  <p>The compression ratio of MLA over MHA is therefore \(2 H d_h / (d_c + d_R)\). Crucially, because \(d_c\) and
+  \(d_R\) are fixed relative to \(d_h\) while \(H\) scales with model width, MLA's advantage grows linearly with the
+  number of attention heads. In the 12-head micro-architecture, \(2 \times 12 \times 64 / (256 + 32) = 5.33\times\).
+  At DeepSeek-V3 scale (\(L = 61\), \(H = 128\), \(d_h = 128\), \(d_c = 512\), \(d_R = 64\)), the ratio expands to
+  \(2 \times 128 \times 128 / 576 = 56.89\times\) (or \(71.11\times\) if the MHA baseline also allocated a separate
+  64-dim RoPE key per head).</p>
+
+  <figure class="fig" id="fig-kv">
+    <svg viewBox="0 0 760 302" role="img" aria-label="Measured micro-architecture KV capacity versus analytic full-scale H800 concurrency">
+      <!-- Panel backgrounds -->
+      <rect x="8" y="4" width="356" height="264" rx="7" fill="rgba(0,0,0,.016)" stroke="var(--fig-border)" stroke-width="0.8"/>
+      <rect x="382" y="4" width="370" height="264" rx="7" fill="rgba(0,0,0,.016)" stroke="var(--fig-border)" stroke-width="0.8"/>
+
+      <g class="node">
+        <text class="svgmono" x="24" y="24" font-size="10.5" font-weight="500" fill="var(--blue)">A · MEASURED MICRO-ARCH (2 GiB KV, 2k CTX)</text>
+        <text class="svgmono" x="398" y="24" font-size="10.5" font-weight="500" fill="var(--blue)">B · FULL SCALE ANALYTIC (80 GB CACHE, 32k CTX)</text>
+      </g>
+
+      <!-- LEFT PANEL: Max batch in 2 GiB (0..250 -> y=220 down to y=55, h=165) -->
+      <line class="gridline" x1="58" y1="55" x2="346" y2="55"/>
+      <line class="gridline" x1="58" y1="110" x2="346" y2="110"/>
+      <line class="gridline" x1="58" y1="165" x2="346" y2="165"/>
+      <line x1="58" y1="220" x2="346" y2="220" stroke="var(--ink)" stroke-width="1.2"/>
+      <line x1="58" y1="45" x2="58" y2="220" stroke="var(--ink)" stroke-width="1.2"/>
+
+      <g class="node">
+        <text class="svgmono" x="50" y="223" font-size="9.5" text-anchor="end">0</text>
+        <text class="svgmono" x="50" y="168" font-size="9.5" text-anchor="end">83</text>
+        <text class="svgmono" x="50" y="113" font-size="9.5" text-anchor="end">167</text>
+        <text class="svgmono" x="50" y="58" font-size="9.5" text-anchor="end">250</text>
+        <text class="svgmono" x="22" y="138" font-size="9.5" transform="rotate(-90 22 138)" text-anchor="middle">max sequences</text>
+      </g>
+
+      <!-- Left bars: 42 (h=27.7), 170 (h=112.2), 227 (h=149.8) -->
+      <g class="bar"><rect x="82" y="192.3" width="60" height="27.7" rx="3" fill="#78838A"/></g>
+      <g class="bar"><rect x="172" y="107.8" width="60" height="112.2" rx="3" fill="var(--blue)"/></g>
+      <g class="bar"><rect x="262" y="70.2" width="60" height="149.8" rx="3" fill="var(--teal)"/></g>
+
+      <g class="node">
+        <text class="svgmono" x="112" y="185" font-size="11.5" font-weight="600" text-anchor="middle" fill="var(--ink)">42</text>
+        <text class="svgmono" x="112" y="172" font-size="9" text-anchor="middle" fill="var(--muted)">24.0 KiB</text>
+
+        <text class="svgmono" x="202" y="101" font-size="11.5" font-weight="600" text-anchor="middle" fill="var(--blue)">170</text>
+        <text class="svgmono" x="202" y="88" font-size="9" text-anchor="middle" fill="var(--muted)">6.0 KiB (4.0×)</text>
+
+        <text class="svgmono" x="292" y="63" font-size="11.5" font-weight="600" text-anchor="middle" fill="var(--teal)">227</text>
+        <text class="svgmono" x="292" y="50" font-size="9" text-anchor="middle" fill="var(--teal)">4.5 KiB (5.4×)</text>
+
+        <text class="svgmono" x="112" y="238" font-size="10.5" text-anchor="middle" fill="var(--ink)">MHA</text>
+        <text class="svgmono" x="202" y="238" font-size="10.5" text-anchor="middle" fill="var(--ink)">GQA 4:1</text>
+        <text class="svgmono" x="292" y="238" font-size="10.5" text-anchor="middle" fill="var(--ink)">MLA</text>
+        <text class="svgmono" x="202" y="256" font-size="9.5" text-anchor="middle">12 heads · 8 layers · FP16</text>
+      </g>
+
+      <!-- RIGHT PANEL: 32k conversations in 80 GB (0..40 -> y=220 down to y=55, h=165) -->
+      <line class="gridline" x1="432" y1="55" x2="736" y2="55"/>
+      <line class="gridline" x1="432" y1="96.25" x2="736" y2="96.25"/>
+      <line class="gridline" x1="432" y1="137.5" x2="736" y2="137.5"/>
+      <line class="gridline" x1="432" y1="178.75" x2="736" y2="178.75"/>
+      <line x1="432" y1="220" x2="736" y2="220" stroke="var(--ink)" stroke-width="1.2"/>
+      <line x1="432" y1="45" x2="432" y2="220" stroke="var(--ink)" stroke-width="1.2"/>
+
+      <g class="node">
+        <text class="svgmono" x="424" y="223" font-size="9.5" text-anchor="end">0</text>
+        <text class="svgmono" x="424" y="182" font-size="9.5" text-anchor="end">10</text>
+        <text class="svgmono" x="424" y="141" font-size="9.5" text-anchor="end">20</text>
+        <text class="svgmono" x="424" y="100" font-size="9.5" text-anchor="end">30</text>
+        <text class="svgmono" x="424" y="58" font-size="9.5" text-anchor="end">40</text>
+        <text class="svgmono" x="396" y="138" font-size="9.5" transform="rotate(-90 396 138)" text-anchor="middle">32k convs / 80 GB</text>
+      </g>
+
+      <!-- Right bars: 0.61 (h=2.5), 7.45 (h=30.7), 34.74 (h=143.3) -->
+      <g class="bar"><rect x="458" y="217.5" width="64" height="2.5" rx="1" fill="#78838A"/></g>
+      <g class="bar"><rect x="552" y="189.3" width="64" height="30.7" rx="3" fill="var(--blue)"/></g>
+      <g class="bar"><rect x="646" y="76.7" width="64" height="143.3" rx="3" fill="var(--teal)"/></g>
+
+      <!-- EP144 H800 after 22.2 GB FP8 weights marker (25.10 convs -> y = 220 - 25.1/40*165 = 116.5) -->
+      <g class="node">
+        <line x1="640" y1="116.5" x2="716" y2="116.5" stroke="#fff" stroke-width="2" stroke-dasharray="4 3"/>
+        <line x1="640" y1="116.5" x2="716" y2="116.5" stroke="var(--ink)" stroke-width="1" stroke-dasharray="4 3"/>
+        <text class="svgmono" x="636" y="114" font-size="8.8" text-anchor="end" fill="var(--ink)">EP144 H800:</text>
+        <text class="svgmono" x="636" y="126" font-size="8.8" text-anchor="end" fill="var(--teal)" font-weight="600">25.1 seqs*</text>
+      </g>
+
+      <g class="node">
+        <text class="svgmono" x="490" y="210" font-size="11.5" font-weight="600" text-anchor="middle" fill="var(--ink)">0.6</text>
+        <text class="svgmono" x="490" y="197" font-size="9" text-anchor="middle" fill="var(--muted)">3,904 KiB</text>
+
+        <text class="svgmono" x="584" y="182" font-size="11.5" font-weight="600" text-anchor="middle" fill="var(--blue)">7.5</text>
+        <text class="svgmono" x="584" y="169" font-size="9" text-anchor="middle" fill="var(--muted)">320 KiB</text>
+
+        <text class="svgmono" x="678" y="69" font-size="11.5" font-weight="600" text-anchor="middle" fill="var(--teal)">34.7</text>
+        <text class="svgmono" x="678" y="56" font-size="9" text-anchor="middle" fill="var(--teal)">68.6 KiB (57×)</text>
+
+        <text class="svgmono" x="490" y="238" font-size="10.2" text-anchor="middle" fill="var(--ink)">V3-MHA</text>
+        <text class="svgmono" x="584" y="238" font-size="10.2" text-anchor="middle" fill="var(--ink)">Llama-70B</text>
+        <text class="svgmono" x="678" y="238" font-size="10.2" text-anchor="middle" fill="var(--ink)">V3-MLA</text>
+        <text class="svgmono" x="584" y="256" font-size="9.5" text-anchor="middle">BF16 cache · *after 22.2 GB FP8 weights (57.8 GB free)</text>
+      </g>
+
+      <!-- Bottom footnote -->
+      <g class="node">
+        <text class="svgmono" x="12" y="290" font-size="9.8">MLA's compression factor scales with head count: 5.33× at 12 heads (measured) expands to 56.89× at 128 heads (V3 analytic).</text>
+      </g>
+    </svg>
+    <figcaption><span class="fn">Figure 2</span>KV cache concurrency under fixed memory budgets. Panel A shows measured
+    allocation on the 8-layer FP16 micro-architecture under a 2.0 GiB KV cap at 2,048-token context. Panel B projects the
+    same formulas to BF16 full-scale 32k-token conversations in 80 GB, with the dashed line marking V3-MLA capacity on an
+    EP144 H800 GPU after subtracting 22.2 GB of resident FP8 weights (25.1 vs 0.44 conversations for MHA).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr><th>Model / regime</th><th>Source</th><th class="n">KV / token</th><th class="n">vs MHA</th><th class="n">32k seq size</th><th class="n">Convs / 80 GB</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Micro-arch MHA (12 heads, FP16)</td><td>measured</td><td class="n">24.0 KiB</td><td class="n">1.00&times;</td><td class="n">0.79 GB</td><td class="n">101.7</td></tr>
+      <tr><td>Micro-arch GQA (3 KV heads, FP16)</td><td>measured</td><td class="n">6.0 KiB</td><td class="n">4.00&times;</td><td class="n">0.20 GB</td><td class="n">406.9</td></tr>
+      <tr class="hl"><td>Micro-arch MLA (\(d_c=256,\, d_R=32\))</td><td>measured</td><td class="n"><strong>4.5 KiB</strong></td><td class="n"><strong>5.33&times;</strong></td><td class="n">0.15 GB</td><td class="n">542.5</td></tr>
+      <tr><td>DeepSeek-V3 if plain MHA (BF16)</td><td>analytic</td><td class="n">3,904.0 KiB</td><td class="n">1.00&times;</td><td class="n">131.00 GB</td><td class="n">0.61</td></tr>
+      <tr><td>Llama-3-70B GQA (8 KV heads, BF16)</td><td>analytic</td><td class="n">320.0 KiB</td><td class="n">12.20&times;</td><td class="n">10.74 GB</td><td class="n">7.45</td></tr>
+      <tr class="hl"><td>DeepSeek-V3 MLA (61L, 512+64, BF16)</td><td>analytic</td><td class="n"><strong>68.6 KiB</strong></td><td class="n"><strong>56.89&times;</strong></td><td class="n"><strong>2.30 GB</strong></td><td class="n"><strong>34.74</strong></td></tr>
+    </tbody>
+  </table>
+
+  <p>On an actual EP144 H800 decode GPU holding 17.1B shared/attention parameters plus 2 routed experts per MoE layer
+  in FP8, resident weights occupy 22.20 GB, leaving 57.80 GB before activations and allocator fragmentation. That free
+  pool accommodates <strong>25.1 concurrent 32k-token conversations with MLA</strong> versus <strong>0.44 with MHA</strong>,
+  and 4.66&times; more capacity per token than Llama-3-70B's GQA.</p>
+</section>
+
+<section id="decode">
+  <h2>5 · Decode throughput and Mixture-of-Experts</h2>
+
+  <h3>5.1 Memory-budgeted decode throughput (2,048-token context)</h3>
+  <p>To test whether KV cache compression converts directly into sustained decode throughput, we sweep batch size from
+  1 to 256 at context length 2,048 under a strict 2.0 GiB KV budget. Drag the slider below Figure 3 to inspect exact
+  measured throughput, step latency, and memory usage across all four configurations.</p>
+
+  <figure class="fig" id="fig-decode">
+    <svg viewBox="0 0 760 320" role="img" aria-label="Measured decode throughput in tokens per second versus batch size for MHA, GQA, MLA, and MoE+MLA">
+      <!-- title -->
+      <g class="node">
+        <text class="svgmono" x="72" y="20" font-size="11" font-weight="500" fill="var(--blue)">MEASURED DECODE THROUGHPUT · 2,048-TOKEN CONTEXT · APPLE M4 MPS FP16</text>
+      </g>
+
+      <!-- horizontal gridlines: yTop=44 (3500), yBot=252 (0); 500-tok steps: 208/7=29.71px -->
+      <!-- 3500->44, 3000->73.7, 2500->103.4, 2000->133.1, 1500->162.9, 1000->192.6, 500->222.3 -->
+      <line class="gridline" x1="72" y1="44" x2="706" y2="44"/>
+      <line class="gridline" x1="72" y1="73.7" x2="706" y2="73.7"/>
+      <line class="gridline" x1="72" y1="103.4" x2="706" y2="103.4"/>
+      <line class="gridline" x1="72" y1="133.1" x2="706" y2="133.1"/>
+      <line class="gridline" x1="72" y1="162.9" x2="706" y2="162.9"/>
+      <line class="gridline" x1="72" y1="192.6" x2="706" y2="192.6"/>
+      <line class="gridline" x1="72" y1="222.3" x2="706" y2="222.3"/>
+
+      <!-- vertical 2 GiB cap guide lines -->
+      <line x1="487.2" y1="182.8" x2="487.2" y2="252" stroke="#78838A" stroke-width="1" stroke-dasharray="2 3" opacity=".6"/>
+      <line x1="642.5" y1="66.2" x2="642.5" y2="252" stroke="var(--blue)" stroke-width="1" stroke-dasharray="2 3" opacity=".45"/>
+      <line x1="674.6" y1="83.0" x2="674.6" y2="252" stroke="var(--teal)" stroke-width="1" stroke-dasharray="2 3" opacity=".45"/>
+
+      <!-- axes -->
+      <line x1="72" y1="252" x2="706" y2="252" stroke="var(--ink)" stroke-width="1.2"/>
+      <line x1="72" y1="36" x2="72" y2="252" stroke="var(--ink)" stroke-width="1.2"/>
+
+      <!-- y-axis labels -->
+      <g class="node">
+        <text class="svgmono" x="64" y="255" font-size="9.5" text-anchor="end">0</text>
+        <text class="svgmono" x="64" y="225" font-size="9.5" text-anchor="end">500</text>
+        <text class="svgmono" x="64" y="196" font-size="9.5" text-anchor="end">1,000</text>
+        <text class="svgmono" x="64" y="166" font-size="9.5" text-anchor="end">1,500</text>
+        <text class="svgmono" x="64" y="136" font-size="9.5" text-anchor="end">2,000</text>
+        <text class="svgmono" x="64" y="106" font-size="9.5" text-anchor="end">2,500</text>
+        <text class="svgmono" x="64" y="77" font-size="9.5" text-anchor="end">3,000</text>
+        <text class="svgmono" x="64" y="47" font-size="9.5" text-anchor="end">3,500</text>
+        <text class="svgmono" x="18" y="148" font-size="10" transform="rotate(-90 18 148)" text-anchor="middle">tokens / second</text>
+      </g>
+
+      <!-- x-axis ticks (log2 scale) -->
+      <g class="node">
+        <line x1="72.0" y1="252" x2="72.0" y2="256" stroke="var(--ink)" stroke-width="1"/>
+        <line x1="226.0" y1="252" x2="226.0" y2="256" stroke="var(--ink)" stroke-width="1"/>
+        <line x1="380.0" y1="252" x2="380.0" y2="256" stroke="var(--ink)" stroke-width="1"/>
+        <line x1="487.2" y1="252" x2="487.2" y2="256" stroke="#78838A" stroke-width="1"/>
+        <line x1="534.0" y1="252" x2="534.0" y2="256" stroke="var(--ink)" stroke-width="1"/>
+        <line x1="611.0" y1="252" x2="611.0" y2="256" stroke="var(--ink)" stroke-width="1"/>
+        <line x1="688.0" y1="252" x2="688.0" y2="256" stroke="var(--ink)" stroke-width="1"/>
+        <text class="svgmono" x="72.0" y="270" font-size="10" text-anchor="middle">1</text>
+        <text class="svgmono" x="226.0" y="270" font-size="10" text-anchor="middle">4</text>
+        <text class="svgmono" x="380.0" y="270" font-size="10" text-anchor="middle">16</text>
+        <text class="svgmono" x="487.2" y="270" font-size="9.5" text-anchor="middle" fill="#78838A">42*</text>
+        <text class="svgmono" x="534.0" y="270" font-size="10" text-anchor="middle">64</text>
+        <text class="svgmono" x="611.0" y="270" font-size="10" text-anchor="middle">128</text>
+        <text class="svgmono" x="688.0" y="270" font-size="10" text-anchor="middle">256</text>
+        <text class="svgmono" x="388" y="288" font-size="10.5" text-anchor="middle">batch size (log2 scale · *2 GiB KV budget caps: MHA 42, GQA 170, MLA 227)</text>
+      </g>
+
+      <!-- interactive crosshair -->
+      <line id="dec-crosshair" x1="674.6" y1="40" x2="674.6" y2="252" stroke="var(--ink)" stroke-width="1" stroke-dasharray="4 3" opacity=".35"/>
+
+      <!-- Curves -->
+      <!-- Dense + GQA (blue) -->
+      <polyline class="trace" style="--len:720"
+                points="72.0,243.7 226.0,222.0 380.0,187.7 534.0,84.7 611.0,67.8 642.5,66.2 688.0,83.2"
+                fill="none" stroke="var(--blue)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- Dense + MLA (teal) -->
+      <polyline class="trace" style="--len:720"
+                points="72.0,246.6 226.0,224.5 380.0,192.1 534.0,113.8 611.0,87.9 674.6,83.0 688.0,97.4"
+                fill="none" stroke="var(--teal)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- MoE + MLA (orange) -->
+      <polyline class="trace" style="--len:720"
+                points="72.0,248.9 226.0,240.5 380.0,213.7 534.0,167.3 611.0,138.7 674.6,138.6 688.0,148.1"
+                fill="none" stroke="var(--orange)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- Dense + MHA (grey, stops at B=64) -->
+      <polyline class="trace" style="--len:540"
+                points="72.0,246.2 226.0,223.6 380.0,199.0 487.2,182.8 534.0,171.5"
+                fill="none" stroke="#78838A" stroke-width="2.2" stroke-dasharray="5 3" stroke-linecap="round" stroke-linejoin="round"/>
+
+      <!-- Dots -->
+      <g class="dot">
+        <!-- GQA -->
+        <circle cx="72.0" cy="243.7" r="3.6" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="226.0" cy="222.0" r="3.6" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="380.0" cy="187.7" r="3.6" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="534.0" cy="84.7" r="3.6" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="611.0" cy="67.8" r="3.6" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="642.5" cy="66.2" r="5" fill="var(--blue)" stroke="#fff" stroke-width="1.5"/>
+        <circle cx="688.0" cy="83.2" r="3.6" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <!-- MLA -->
+        <circle cx="72.0" cy="246.6" r="3.6" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="226.0" cy="224.5" r="3.6" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="380.0" cy="192.1" r="3.6" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="534.0" cy="113.8" r="3.6" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="611.0" cy="87.9" r="3.6" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="674.6" cy="83.0" r="5" fill="var(--teal)" stroke="#fff" stroke-width="1.5"/>
+        <circle cx="688.0" cy="97.4" r="3.6" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <!-- MoE + MLA -->
+        <circle cx="72.0" cy="248.9" r="3.6" fill="#fff" stroke="var(--orange)" stroke-width="2"/>
+        <circle cx="226.0" cy="240.5" r="3.6" fill="#fff" stroke="var(--orange)" stroke-width="2"/>
+        <circle cx="380.0" cy="213.7" r="3.6" fill="#fff" stroke="var(--orange)" stroke-width="2"/>
+        <circle cx="534.0" cy="167.3" r="3.6" fill="#fff" stroke="var(--orange)" stroke-width="2"/>
+        <circle cx="611.0" cy="138.7" r="3.6" fill="#fff" stroke="var(--orange)" stroke-width="2"/>
+        <circle cx="674.6" cy="138.6" r="5" fill="var(--orange)" stroke="#fff" stroke-width="1.5"/>
+        <circle cx="688.0" cy="148.1" r="3.6" fill="#fff" stroke="var(--orange)" stroke-width="2"/>
+        <!-- MHA -->
+        <circle cx="72.0" cy="246.2" r="3.6" fill="#fff" stroke="#78838A" stroke-width="2"/>
+        <circle cx="226.0" cy="223.6" r="3.6" fill="#fff" stroke="#78838A" stroke-width="2"/>
+        <circle cx="380.0" cy="199.0" r="3.6" fill="#fff" stroke="#78838A" stroke-width="2"/>
+        <circle cx="487.2" cy="182.8" r="5" fill="#78838A" stroke="#fff" stroke-width="1.5"/>
+        <circle cx="534.0" cy="171.5" r="3.6" fill="#fff" stroke="#78838A" stroke-width="2"/>
+      </g>
+
+      <!-- MHA OOM note -->
+      <g class="node">
+        <text class="svgmono" x="544" y="175" font-size="9" fill="#78838A">MHA skipped &ge;128 (&gt;3.5 GiB cap)</text>
+      </g>
+
+      <!-- Interactive ring markers -->
+      <circle id="mk-gqa" cx="642.5" cy="66.2" r="9" fill="none" stroke="var(--blue)" stroke-width="2.2"/>
+      <circle id="mk-mla" cx="674.6" cy="83.0" r="9" fill="none" stroke="var(--teal)" stroke-width="2.2"/>
+      <circle id="mk-moe" cx="674.6" cy="138.6" r="9" fill="none" stroke="var(--orange)" stroke-width="2.2"/>
+      <circle id="mk-mha" cx="487.2" cy="182.8" r="9" fill="none" stroke="#78838A" stroke-width="2.2"/>
+
+      <!-- Legend (top-left inside chart area, clean open whitespace) -->
+      <g class="node" transform="translate(88,48)">
+        <rect x="0" y="0" width="236" height="90" rx="5" fill="#fff" stroke="var(--fig-border)" stroke-width="1" opacity=".94"/>
+        <line x1="12" y1="18" x2="32" y2="18" stroke="var(--blue)" stroke-width="2.4"/>
+        <text class="svgmono" x="40" y="21" font-size="10" fill="var(--ink)">Dense + GQA (cap B=170)</text>
+        <line x1="12" y1="38" x2="32" y2="38" stroke="var(--teal)" stroke-width="2.6"/>
+        <text class="svgmono" x="40" y="41" font-size="10" fill="var(--ink)">Dense + MLA (cap B=227)</text>
+        <line x1="12" y1="58" x2="32" y2="58" stroke="var(--orange)" stroke-width="2.2"/>
+        <text class="svgmono" x="40" y="61" font-size="10" fill="var(--ink)">MoE + MLA (cap B=227)</text>
+        <line x1="12" y1="78" x2="32" y2="78" stroke="#78838A" stroke-width="2.2" stroke-dasharray="4 2"/>
+        <text class="svgmono" x="40" y="81" font-size="10" fill="var(--ink)">Dense + MHA (cap B=42)</text>
+      </g>
+
+      <!-- Bottom footnote -->
+      <g class="node">
+        <text class="svgmono" x="72" y="310" font-size="9.5">Filled circles denote each configuration's maximum batch inside the 2.0 GiB KV cache budget.</text>
+      </g>
+    </svg>
+    <div class="controls">
+      <label for="batch-slider">Operating point</label>
+      <input id="batch-slider" type="range" min="0" max="6" step="1" value="5">
+      <span class="readout" id="batch-out"></span>
+    </div>
+    <figcaption><span class="fn">Figure 3</span>Measured decode throughput versus batch size at 2,048-token context.
+    Under the fixed 2.0 GiB KV budget (slider position 5), MLA supports 5.40&times; higher concurrency than MHA (227 vs
+    42) and delivers 2.44&times; higher aggregate throughput (2,844 vs 1,165 tok/s). Drag the slider to inspect each
+    measured operating point.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr><th>Configuration</th><th class="n">KV / seq (2k)</th><th class="n">Max batch (2 GiB)</th><th class="n">tok/s @ max batch</th><th class="n">vs MHA</th><th class="n">tok/s @ B=1</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Dense + MHA (106M)</td><td class="n">50.3 MB</td><td class="n">42</td><td class="n">1,165</td><td class="n">1.00&times;</td><td class="n">98</td></tr>
+      <tr><td>Dense + GQA 4:1 (99M)</td><td class="n">12.6 MB</td><td class="n">170 (4.05&times;)</td><td class="n">3,127</td><td class="n">2.68&times;</td><td class="n">140</td></tr>
+      <tr class="hl"><td>Dense + MLA (104M)</td><td class="n"><strong>9.4 MB</strong></td><td class="n"><strong>227 (5.40&times;)</strong></td><td class="n"><strong>2,844</strong></td><td class="n"><strong>2.44&times;</strong></td><td class="n">91</td></tr>
+      <tr><td>MoE + MLA (378M / 104M)</td><td class="n">9.4 MB</td><td class="n">227 (5.40&times;)</td><td class="n">1,909</td><td class="n">1.64&times;</td><td class="n">53</td></tr>
+    </tbody>
+  </table>
+
+  <p><strong>Why GQA edges out MLA at 12-head toy scale.</strong> Although MLA admits 34% more concurrent sequences
+  than GQA (227 vs 170), GQA achieves 10% higher throughput at budget saturation (3,127 vs 2,844 tok/s). The reason is
+  arithmetic intensity: absorbed MLA multiplies every one of its 12 query heads against the 288-dimensional shared
+  latent vector (plus latent aggregation over 256 dims), executing roughly 4&times; more attention FLOPs per cached
+  byte than GQA's 64-dimensional head vectors. On an Apple M4 GPU, attention compute saturates before unified-memory
+  bandwidth. At DeepSeek-V3's 128-head scale, MLA's cache footprint is 4.66&times; smaller than Llama-3-70B's GQA while
+  retaining full per-head expressiveness (a quality property reported in DeepSeek-V2, not tested here with random weights).</p>
+
+  <h3>5.2 Fine-grained MoE scaling: single GPU versus EP144</h3>
+  <p>We isolate MoE FFN efficiency in two ways at 512-token context: comparing <code>moe_mla</code> (377.7M total /
+  104.0M active, 0.212 GFLOP/token) against both an equal-active dense baseline (<code>dense_mla</code>, 103.6M,
+  0.212 GFLOP/token) and an equal-total dense baseline (<code>dense_big_mla</code>, 377.3M, 0.759 GFLOP/token), and
+  microbenchmarking a single FFN layer up to 4,096 tokens.</p>
+
+  <table>
+    <thead>
+      <tr><th>Model (MLA attn, 512 ctx)</th><th class="n">Total / active</th><th class="n">B=1</th><th class="n">B=8</th><th class="n">B=32</th><th class="n">B=128</th><th class="n">B=512 (tok/s)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Dense small</td><td class="n">104M / 104M</td><td class="n">131</td><td class="n">1,026</td><td class="n">2,248</td><td class="n">5,500</td><td class="n">6,117</td></tr>
+      <tr class="hl"><td>MoE (64e top-6 + 2 shared)</td><td class="n"><strong>378M / 104M</strong></td><td class="n">52</td><td class="n">403</td><td class="n"><strong>1,290</strong></td><td class="n"><strong>2,971</strong></td><td class="n"><strong>3,692</strong></td></tr>
+      <tr><td>Dense big (equal total)</td><td class="n">377M / 377M</td><td class="n">74</td><td class="n">489</td><td class="n">972</td><td class="n">2,074</td><td class="n">1,972</td></tr>
+    </tbody>
+  </table>
+
+  <table>
+    <thead>
+      <tr><th>Single FFN layer latency (ms)</th><th class="n">1 tok (0.09/e)</th><th class="n">16 (1.5/e)</th><th class="n">64 (6/e)</th><th class="n">256 (24/e)</th><th class="n">1,024 (96/e)</th><th class="n">4,096 (384/e)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Dense small (<code>d_ff=2048</code>)</td><td class="n">0.89</td><td class="n">0.41</td><td class="n">0.77</td><td class="n">1.64</td><td class="n">3.64</td><td class="n">15.76</td></tr>
+      <tr class="hl"><td>MoE <code>bmm</code> (padded grouped)</td><td class="n">1.62</td><td class="n">1.70</td><td class="n">2.03</td><td class="n">2.74</td><td class="n">8.45</td><td class="n"><strong>25.57</strong></td></tr>
+      <tr><td>MoE <code>loop</code> (per-expert)</td><td class="n">0.80</td><td class="n">3.25</td><td class="n">5.16</td><td class="n">4.76</td><td class="n">8.66</td><td class="n">25.47</td></tr>
+      <tr><td>Dense big (<code>d_ff=16896</code>)</td><td class="n">1.12</td><td class="n">2.89</td><td class="n">4.90</td><td class="n">9.32</td><td class="n">31.15</td><td class="n">164.60</td></tr>
+    </tbody>
+  </table>
+
+  <p>Two distinct scaling laws emerge. Relative to the equal-total dense model, MoE crosses over by batch 32 (1,290 vs
+  972 tok/s), reaches <strong>1.87&times;</strong> full-model throughput at batch 512 (3,692 vs 1,972 tok/s), and runs
+  <strong>6.44&times;</strong> faster on the isolated FFN layer at 4,096 tokens (25.57 vs 164.60 ms). Relative to the
+  equal-active dense model, however, single-device MoE is slower across the sweep (0.40&times; at B=1, 0.60&times; at
+  B=512). Each expert receives only \(B \times 6 / 64\) tokens per step: 0.09 at B=1 and 48 at B=512. Streaming
+  scattered expert weight matrices for tiny per-expert token counts, combined with sorting, gather/scatter, and a
+  per-layer host synchronisation to size the padded buffer, consumes the margin.</p>
+
+  <p class="note"><strong>Why datacenter EP144 reverses the per-expert batch bottleneck.</strong> In DeepSeek's
+  published production decode layout (EP144 across 18 eight-GPU H800 nodes), each GPU hosts just 2 routed experts and
+  1 shared expert per MoE layer while running attention data-parallel. At 1,850 output tok/s/GPU and ~21 tok/s per
+  user, each GPU holds roughly 88.1 concurrent sequences. Across 144 GPUs verifying 2 tokens per step under MTP, uniform
+  8/256 routing delivers an estimated <strong>~793 tokens per routed expert per step</strong> (versus 6 tokens/expert
+  at B=64 on a single device), moving expert GEMMs squarely into compute-efficient tiling while dual micro-batch
+  pipelining overlaps all-to-all dispatch.</p>
+</section>
+
+<section id="mtp">
+  <h2>6 · Multi-Token Prediction verification cost</h2>
+  <p>Rather than training a draft head on random weights, we directly measure the wall-clock cost of verifying two
+  tokens per sequence (\(T = 2\)) versus one (\(T = 1\)) on <code>dense_mla</code> at 2,048-token context, and combine
+  the measured step-cost ratio with DeepSeek-V3's published acceptance rate (\(p_{\text{acc}} = 0.85\) to \(0.90\)).</p>
+
+  <figure class="fig" id="fig-moe-mtp">
+    <svg viewBox="0 0 760 296" role="img" aria-label="Left panel: MoE vs dense decode throughput across batch sizes. Right panel: MTP speculative speedup decaying with batch size.">
+      <!-- panel backgrounds -->
+      <rect x="6" y="4" width="366" height="260" rx="7" fill="rgba(0,0,0,.016)" stroke="var(--fig-border)" stroke-width="0.8"/>
+      <rect x="386" y="4" width="368" height="260" rx="7" fill="rgba(0,0,0,.016)" stroke="var(--fig-border)" stroke-width="0.8"/>
+
+      <g class="node">
+        <text class="svgmono" x="20" y="23" font-size="10.2" font-weight="500" fill="var(--blue)">A · MOE VS DENSE DECODE (512 CTX)</text>
+        <text class="svgmono" x="400" y="23" font-size="10.2" font-weight="500" fill="var(--blue)">B · MTP SPEEDUP VS BATCH (p_acc 85-90%)</text>
+      </g>
+
+      <!-- LEFT PANEL: MoE Decode (x0=56, w=292, yTop=46 [6500], yBot=226 [0]) -->
+      <!-- gridlines: 6000->59.8, 4000->115.2, 2000->170.6 -->
+      <line class="gridline" x1="56" y1="59.8" x2="354" y2="59.8"/>
+      <line class="gridline" x1="56" y1="115.2" x2="354" y2="115.2"/>
+      <line class="gridline" x1="56" y1="170.6" x2="354" y2="170.6"/>
+      <line x1="56" y1="226" x2="354" y2="226" stroke="var(--ink)" stroke-width="1.2"/>
+      <line x1="56" y1="40" x2="56" y2="226" stroke="var(--ink)" stroke-width="1.2"/>
+
+      <g class="node">
+        <text class="svgmono" x="48" y="229" font-size="9" text-anchor="end">0</text>
+        <text class="svgmono" x="48" y="174" font-size="9" text-anchor="end">2k</text>
+        <text class="svgmono" x="48" y="118" font-size="9" text-anchor="end">4k</text>
+        <text class="svgmono" x="48" y="63" font-size="9" text-anchor="end">6k</text>
+        <text class="svgmono" x="20" y="136" font-size="9.5" transform="rotate(-90 20 136)" text-anchor="middle">tokens / s</text>
+      </g>
+
+      <!-- x ticks: B=1(56), 8(153.3), 32(218.2), 128(283.1), 512(348) -->
+      <g class="node">
+        <text class="svgmono" x="56" y="241" font-size="9.5" text-anchor="middle">1</text>
+        <text class="svgmono" x="153.3" y="241" font-size="9.5" text-anchor="middle">8</text>
+        <text class="svgmono" x="218.2" y="241" font-size="9.5" text-anchor="middle">32</text>
+        <text class="svgmono" x="283.1" y="241" font-size="9.5" text-anchor="middle">128</text>
+        <text class="svgmono" x="348" y="241" font-size="9.5" text-anchor="middle">512</text>
+        <text class="svgmono" x="202" y="256" font-size="9.5" text-anchor="middle">batch size</text>
+      </g>
+
+      <!-- Dense 104M (blue) -->
+      <polyline class="trace" style="--len:460"
+                points="56.0,222.4 153.3,197.6 218.2,163.8 283.1,73.7 348.0,56.6"
+                fill="none" stroke="var(--blue)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- MoE 378M/104M (teal) -->
+      <polyline class="trace" style="--len:420"
+                points="56.0,224.6 153.3,214.8 218.2,190.3 283.1,143.7 348.0,123.8"
+                fill="none" stroke="var(--teal)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- Dense 377M (orange) -->
+      <polyline class="trace" style="--len:400"
+                points="56.0,223.9 153.3,212.5 218.2,199.1 283.1,168.6 348.0,171.4"
+                fill="none" stroke="var(--orange)" stroke-width="2.2" stroke-dasharray="5 3" stroke-linecap="round" stroke-linejoin="round"/>
+
+      <g class="dot">
+        <circle cx="56.0" cy="222.4" r="3.2" fill="#fff" stroke="var(--blue)" stroke-width="1.8"/>
+        <circle cx="153.3" cy="197.6" r="3.2" fill="#fff" stroke="var(--blue)" stroke-width="1.8"/>
+        <circle cx="218.2" cy="163.8" r="3.2" fill="#fff" stroke="var(--blue)" stroke-width="1.8"/>
+        <circle cx="283.1" cy="73.7" r="3.2" fill="#fff" stroke="var(--blue)" stroke-width="1.8"/>
+        <circle cx="348.0" cy="56.6" r="3.6" fill="var(--blue)" stroke="#fff" stroke-width="1.2"/>
+
+        <circle cx="56.0" cy="224.6" r="3.2" fill="#fff" stroke="var(--teal)" stroke-width="1.8"/>
+        <circle cx="153.3" cy="214.8" r="3.2" fill="#fff" stroke="var(--teal)" stroke-width="1.8"/>
+        <circle cx="218.2" cy="190.3" r="3.2" fill="#fff" stroke="var(--teal)" stroke-width="1.8"/>
+        <circle cx="283.1" cy="143.7" r="3.2" fill="#fff" stroke="var(--teal)" stroke-width="1.8"/>
+        <circle cx="348.0" cy="123.8" r="4" fill="var(--teal)" stroke="#fff" stroke-width="1.2"/>
+
+        <circle cx="56.0" cy="223.9" r="3.2" fill="#fff" stroke="var(--orange)" stroke-width="1.8"/>
+        <circle cx="153.3" cy="212.5" r="3.2" fill="#fff" stroke="var(--orange)" stroke-width="1.8"/>
+        <circle cx="218.2" cy="199.1" r="3.2" fill="#fff" stroke="var(--orange)" stroke-width="1.8"/>
+        <circle cx="283.1" cy="168.6" r="3.2" fill="#fff" stroke="var(--orange)" stroke-width="1.8"/>
+        <circle cx="348.0" cy="171.4" r="3.6" fill="var(--orange)" stroke="#fff" stroke-width="1.2"/>
+      </g>
+
+      <!-- Left panel labels & 1.87x callout -->
+      <g class="node">
+        <rect x="68" y="42" width="160" height="58" rx="4" fill="#fff" stroke="var(--fig-border)" stroke-width="0.9" opacity=".95"/>
+        <line x1="76" y1="54" x2="92" y2="54" stroke="var(--blue)" stroke-width="2"/>
+        <text class="svgmono" x="98" y="57" font-size="9" fill="var(--ink)">Dense 104M (eq. active)</text>
+        <line x1="76" y1="71" x2="92" y2="71" stroke="var(--teal)" stroke-width="2.4"/>
+        <text class="svgmono" x="98" y="74" font-size="9" fill="var(--ink)">MoE 378M / 104M</text>
+        <line x1="76" y1="88" x2="92" y2="88" stroke="var(--orange)" stroke-width="2" stroke-dasharray="4 2"/>
+        <text class="svgmono" x="98" y="91" font-size="9" fill="var(--ink)">Dense 377M (eq. total)</text>
+
+        <!-- 1.87x delta arrow at B=512 -->
+        <line x1="334" y1="128" x2="334" y2="167" stroke="var(--teal)" stroke-width="1.3"/>
+        <rect x="292" y="140" width="40" height="15" rx="3" fill="var(--paper)" stroke="rgba(0,158,115,.3)" stroke-width="0.8"/>
+        <text class="svgmono" x="312" y="151" font-size="9" font-weight="600" text-anchor="middle" fill="var(--teal)">1.87×</text>
+
+        <!-- FFN 4k badge -->
+        <rect x="68" y="106" width="144" height="20" rx="3" fill="var(--teal-faint)" stroke="rgba(0,158,115,.3)" stroke-width="0.8"/>
+        <text class="svgmono" x="140" y="119" font-size="8.8" text-anchor="middle" fill="var(--teal)" font-weight="500">FFN @ 4k tok: 6.44× faster</text>
+      </g>
+
+      <!-- RIGHT PANEL: MTP Speedup (x0=444, w=288, yTop=46 [1.9x], yBot=226 [0.9x]) -->
+      <!-- gridlines: 1.8->64, 1.5->118, 1.2->172, 1.0->208 -->
+      <line class="gridline" x1="444" y1="118" x2="736" y2="118"/>
+      <line class="gridline" x1="444" y1="172" x2="736" y2="172"/>
+      <!-- reference lines 1.8x (V3 paper) and 1.0x (break-even) -->
+      <line x1="444" y1="64" x2="736" y2="64" stroke="var(--purple)" stroke-width="1.2" stroke-dasharray="5 4"/>
+      <line x1="444" y1="208" x2="736" y2="208" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3"/>
+
+      <line x1="444" y1="226" x2="736" y2="226" stroke="var(--ink)" stroke-width="1.2"/>
+      <line x1="444" y1="40" x2="444" y2="226" stroke="var(--ink)" stroke-width="1.2"/>
+
+      <g class="node">
+        <text class="svgmono" x="436" y="211" font-size="9" text-anchor="end">1.0×</text>
+        <text class="svgmono" x="436" y="175" font-size="9" text-anchor="end">1.2×</text>
+        <text class="svgmono" x="436" y="121" font-size="9" text-anchor="end">1.5×</text>
+        <text class="svgmono" x="436" y="67" font-size="9" text-anchor="end" fill="var(--purple)">1.8×</text>
+        <text class="svgmono" x="404" y="136" font-size="9.5" transform="rotate(-90 404 136)" text-anchor="middle">effective speedup</text>
+        <text class="svgmono" x="734" y="58" font-size="8.8" text-anchor="end" fill="var(--purple)">V3 reported (1.8×)</text>
+        <text class="svgmono" x="452" y="203" font-size="8.5" text-anchor="start" fill="var(--muted)">break-even (1.0×)</text>
+      </g>
+
+      <!-- x ticks: 1(444), 4(516), 16(588), 64(660), 128(696), 256(732) -->
+      <g class="node">
+        <text class="svgmono" x="444" y="241" font-size="9.5" text-anchor="middle">1</text>
+        <text class="svgmono" x="516" y="241" font-size="9.5" text-anchor="middle">4</text>
+        <text class="svgmono" x="588" y="241" font-size="9.5" text-anchor="middle">16</text>
+        <text class="svgmono" x="660" y="241" font-size="9.5" text-anchor="middle">64</text>
+        <text class="svgmono" x="696" y="241" font-size="9.5" text-anchor="middle">128</text>
+        <text class="svgmono" x="732" y="241" font-size="9.5" text-anchor="middle">256</text>
+        <text class="svgmono" x="588" y="256" font-size="9.5" text-anchor="middle">batch size (dense_mla, 2k ctx)</text>
+      </g>
+
+      <!-- Shaded band between p=0.85 and p=0.90 -->
+      <polygon class="node"
+               points="444,106.1 516,144.5 588,159.4 660,159.4 696,175.6 732,177.5 732,183.1 696,181.2 660,165.4 588,165.4 516,150.9 444,113.5"
+               fill="rgba(0,158,115,.22)" stroke="none"/>
+      <polyline class="trace" style="--len:420"
+                points="444,106.1 516,144.5 588,159.4 660,159.4 696,175.6 732,177.5"
+                fill="none" stroke="var(--teal)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline class="trace" style="--len:420"
+                points="444,113.5 516,150.9 588,165.4 660,165.4 696,181.2 732,183.1"
+                fill="none" stroke="var(--blue)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+      <g class="dot">
+        <circle cx="444" cy="106.1" r="3.6" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="516" cy="144.5" r="3.6" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="588" cy="159.4" r="3.6" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="660" cy="159.4" r="3.6" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="696" cy="175.6" r="3.6" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="732" cy="177.5" r="3.6" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+      </g>
+
+      <!-- Value annotations -->
+      <g class="node">
+        <text class="svgmono" x="452" y="83" font-size="8.5" fill="var(--muted)">bandwidth-bound</text>
+        <text class="svgmono" x="452" y="97" font-size="9.5" font-weight="600" fill="var(--teal)">1.52-1.57×</text>
+        <text class="svgmono" x="732" y="166" font-size="9.5" font-weight="600" text-anchor="end" fill="var(--teal)">1.14-1.17×</text>
+        <text class="svgmono" x="732" y="198" font-size="8.5" text-anchor="end" fill="var(--muted)">compute-bound</text>
+      </g>
+
+      <!-- Bottom footnote -->
+      <g class="node">
+        <text class="svgmono" x="10" y="286" font-size="9.6">Batch size governs both mechanisms in opposite directions: MoE requires large batches to amortise experts, while MTP thrives at small batches.</text>
+      </g>
+    </svg>
+    <figcaption><span class="fn">Figure 4</span>Batch-regime trade-offs. Panel A: fine-grained MoE crosses above
+    equal-total dense throughput at B=32 and hits 1.87&times; at B=512 (6.44&times; on the isolated FFN at 4k tokens).
+    Panel B: MTP verification speedup decays monotonically from 1.52–1.57&times; at B=1 to 1.14–1.17&times; at B=256
+    as step-cost ratio climbs from 1.21&times; to 1.62&times;.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr><th>Batch</th><th class="n">Step T=1 (ms)</th><th class="n">Step T=2 (ms)</th><th class="n">Verify ratio (T2/T1)</th><th class="n">Speedup @ p=0.85</th><th class="n">Speedup @ p=0.90</th></tr>
+    </thead>
+    <tbody>
+      <tr class="hl"><td>1</td><td class="n">11.20</td><td class="n">13.58</td><td class="n"><strong>1.21&times;</strong></td><td class="n"><strong>1.52&times;</strong></td><td class="n"><strong>1.57&times;</strong></td></tr>
+      <tr><td>4</td><td class="n">8.72</td><td class="n">12.24</td><td class="n">1.40&times;</td><td class="n">1.32&times;</td><td class="n">1.35&times;</td></tr>
+      <tr><td>16</td><td class="n">16.36</td><td class="n">24.48</td><td class="n">1.50&times;</td><td class="n">1.24&times;</td><td class="n">1.27&times;</td></tr>
+      <tr><td>64</td><td class="n">27.27</td><td class="n">40.79</td><td class="n">1.50&times;</td><td class="n">1.24&times;</td><td class="n">1.27&times;</td></tr>
+      <tr><td>128</td><td class="n">60.22</td><td class="n">96.97</td><td class="n">1.61&times;</td><td class="n">1.15&times;</td><td class="n">1.18&times;</td></tr>
+      <tr><td>256</td><td class="n">139.54</td><td class="n">226.73</td><td class="n">1.62&times;</td><td class="n">1.14&times;</td><td class="n">1.17&times;</td></tr>
+    </tbody>
+  </table>
+
+  <p>At B=1, verifying a second token increases latency by only 21%, yielding a 1.52–1.57&times; net speedup (slightly
+  understating ideal bandwidth-bound gains because the PyTorch <code>T=2</code> path invokes causal masking kernels
+  that <code>T=1</code> skips). By B=256, compute overhead pushes the verification ratio to 1.62&times; and compresses
+  net throughput gain to 1.14–1.17&times;. This empirical curve anticipates the datacenter roofline result in Section 7:
+  once large-batch expert parallelism saturates compute, MTP functions primarily as a latency-SLO lever rather than a
+  cost-per-token reducer.</p>
+</section>
+
+<section id="economics">
+  <h2>7 · Datacenter serving economics and roofline decomposition</h2>
+  <p>To quantify how these architectural layers compound at DeepSeek-V3 scale, we construct an analytic roofline model
+  (<code>cost_model.py</code>) for H800 SXM5 GPUs (989 TFLOPS BF16 dense, 1,979 TFLOPS FP8 dense, 3.35 TB/s HBM3,
+  80 GB HBM3) priced at $2.00 per GPU-hour. All-in cost per million output tokens bundles decode cost with the prefill
+  share of the 3.619 input tokens served per output token in DeepSeek's Day 6 production trace (608B input / 168B output):</p>
+
+  <div class="eq">$$t_{\mathrm{step}}(B) = \max\!\left(\frac{2 B m P_{\mathrm{act}} / F_{\mathrm{peak}} + B m F_{\mathrm{attn}}(L_{\mathrm{ctx}}) / F_{\mathrm{BF16}}}{G \cdot s_{\mathrm{dec}}},\; \frac{W_{\mathrm{read}}(B m) + B L_{\mathrm{ctx}} \mathrm{KV} \cdot r}{G \cdot \eta_{\mathrm{mem}} \mathrm{BW}}\right)$$</div>
+  <div class="eq">$$\mathrm{USD/1M}_{\mathrm{all\text{-}in}} = \frac{\$2.00 \times 10^{6}}{3600 \cdot \mathrm{TPS}_{\mathrm{dec/GPU}}} + 3.619 \cdot \frac{\$2.00 \times 10^{6}}{3600 \cdot \mathrm{TPS}_{\mathrm{pre/GPU}}^{\mathrm{eff}}}$$</div>
+
+  <p>Here \(G\) is the serving group size (32 GPUs as TP8&times;PP4 for non-EP stages; 144 GPUs for EP144), \(r\) is
+  KV replication across TP ranks (\(r = 8\) when MLA runs under TP8, dropping to \(r = 1\) under EP144 data-parallel
+  attention), \(L_{\mathrm{ctx}} = 4,989\) is the mean Day 6 KV length per output token, and the expected number of
+  touched routed experts per step is \(E_{\mathrm{eff}} = E (1 - (1 - K/E)^{B m})\). Maximum batch \(B\) is selected
+  via binary search subject to both usable HBM capacity (90% of 80 GB) and the production latency floor of 20 tok/s
+  per user (\(t_{\mathrm{step}}(B) \le \mathrm{acc} / 20\)).</p>
+
+  <p>With HBM efficiency assumed at \(\eta_{\mathrm{mem}} = 0.60\), compute utilisation scalars are calibrated once on
+  the complete stack so the final bar reproduces DeepSeek's Day 6 measured node rates (14.8k tok/s decode = 1,850
+  tok/s/GPU; 73.7k tok/s prefill = 9,212.5 effective input tok/s/GPU). Calibration yields
+  \(s_{\mathrm{dec}} = 0.254\) (25.4% of peak) and \(s_{\mathrm{pre}} = 0.203\) (20.3%), absorbing collective
+  communication, load imbalance, and diurnal utilisation variation.</p>
+
+  <figure class="fig" id="fig-waterfall">
+    <svg viewBox="0 0 780 348" role="img" aria-label="Log-scale serving cost waterfall from 26.75 USD down to 0.52 USD per million output tokens">
+      <g class="node">
+        <text class="svgmono" x="62" y="20" font-size="11" font-weight="500" fill="var(--blue)">ALL-IN SERVING COST WATERFALL · USD / 1M OUTPUT TOKENS (LOG SCALE, H800 @ $2/HR)</text>
+      </g>
+
+      <!-- Log gridlines: yTop=44 ($50), yBot=254 ($0.20) -->
+      <!-- $30->63.4, $10->105.2, $3->151.0, $1->192.8, $0.50->219.2, $0.20->254 -->
+      <line class="gridline" x1="62" y1="63.4" x2="758" y2="63.4"/>
+      <line class="gridline" x1="62" y1="105.2" x2="758" y2="105.2"/>
+      <line class="gridline" x1="62" y1="151.0" x2="758" y2="151.0"/>
+      <line class="gridline" x1="62" y1="192.8" x2="758" y2="192.8"/>
+      <line class="gridline" x1="62" y1="219.2" x2="758" y2="219.2"/>
+
+      <line x1="62" y1="254" x2="758" y2="254" stroke="var(--ink)" stroke-width="1.2"/>
+      <line x1="62" y1="38" x2="62" y2="254" stroke="var(--ink)" stroke-width="1.2"/>
+
+      <!-- Y labels -->
+      <g class="node">
+        <text class="svgmono" x="54" y="66.5" font-size="9.5" text-anchor="end">$30</text>
+        <text class="svgmono" x="54" y="108.5" font-size="9.5" text-anchor="end">$10</text>
+        <text class="svgmono" x="54" y="154" font-size="9.5" text-anchor="end">$3</text>
+        <text class="svgmono" x="54" y="196" font-size="9.5" text-anchor="end">$1</text>
+        <text class="svgmono" x="54" y="222" font-size="9.5" text-anchor="end">$0.50</text>
+        <text class="svgmono" x="54" y="257" font-size="9.5" text-anchor="end">$0.20</text>
+      </g>
+
+      <!-- 8 columns: centers at 108, 194, 280, 366, 452, 538, 624, 710 (width 52 -> left = cx - 26) -->
+      <!-- Dotted step connectors -->
+      <g class="node">
+        <line x1="134" y1="67.8" x2="168" y2="67.8" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 2"/>
+        <line x1="220" y1="96.9" x2="254" y2="96.9" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 2"/>
+        <line x1="306" y1="154.5" x2="340" y2="154.5" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 2"/>
+        <line x1="392" y1="185.0" x2="426" y2="185.0" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 2"/>
+        <line x1="478" y1="202.7" x2="512" y2="202.7" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 2"/>
+        <line x1="564" y1="201.3" x2="598" y2="201.3" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 2"/>
+        <line x1="650" y1="217.8" x2="684" y2="217.8" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 2"/>
+      </g>
+
+      <!-- 1. Baseline: $26.75 (y=67.8 to 254, h=186.2) -->
+      <g class="bar"><rect x="82" y="67.8" width="52" height="186.2" rx="3" fill="#78838A"/></g>
+      <!-- 2. + MoE: $26.75 -> $12.45 (y=67.8 to 96.9, h=29.1) -->
+      <g class="bar"><rect x="168" y="67.8" width="52" height="29.1" rx="3" fill="var(--blue)"/></g>
+      <!-- 3. + MLA: $12.45 -> $2.73 (y=96.9 to 154.5, h=57.6) -->
+      <g class="bar"><rect x="254" y="96.9" width="52" height="57.6" rx="3" fill="var(--blue)"/></g>
+      <!-- 4. + EP144: $2.73 -> $1.23 (y=154.5 to 185.0, h=30.5) -->
+      <g class="bar"><rect x="340" y="154.5" width="52" height="30.5" rx="3" fill="var(--teal)"/></g>
+      <!-- 5. + FP8: $1.23 -> $0.77 (y=185.0 to 202.7, h=17.7) -->
+      <g class="bar"><rect x="426" y="185.0" width="52" height="17.7" rx="3" fill="var(--purple)"/></g>
+      <!-- 6. + MTP: $0.77 -> $0.80 (+3.9%, y=200.5 to 203.5 visible orange tick) -->
+      <g class="bar"><rect x="512" y="199.5" width="52" height="4.0" rx="1.5" fill="var(--orange)"/></g>
+      <!-- 7. + Disk KV: $0.80 -> $0.52 (y=201.3 to 217.8, h=16.5) -->
+      <g class="bar"><rect x="598" y="201.3" width="52" height="16.5" rx="3" fill="var(--teal)"/></g>
+      <!-- 8. Reported Day 6: $0.518 (y=217.8 to 254, h=36.2) -->
+      <g class="bar"><rect x="684" y="217.8" width="52" height="36.2" rx="3" fill="var(--ink)"/></g>
+
+      <!-- Value and multiplier labels -->
+      <g class="node">
+        <!-- 1 -->
+        <text class="svgmono" x="108" y="60" font-size="11.5" font-weight="600" text-anchor="middle" fill="var(--ink)">$26.75</text>
+        <!-- 2 -->
+        <text class="svgmono" x="194" y="60" font-size="11" font-weight="600" text-anchor="middle" fill="var(--blue)">&divide;2.15</text>
+        <text class="svgmono" x="194" y="111" font-size="10" text-anchor="middle" fill="var(--muted)">$12.45</text>
+        <!-- 3 -->
+        <text class="svgmono" x="280" y="90" font-size="11" font-weight="600" text-anchor="middle" fill="var(--blue)">&divide;4.55</text>
+        <text class="svgmono" x="280" y="168" font-size="10" text-anchor="middle" fill="var(--muted)">$2.73</text>
+        <!-- 4 -->
+        <text class="svgmono" x="366" y="147" font-size="11" font-weight="600" text-anchor="middle" fill="var(--teal)">&divide;2.23</text>
+        <text class="svgmono" x="366" y="199" font-size="10" text-anchor="middle" fill="var(--muted)">$1.23</text>
+        <!-- 5 -->
+        <text class="svgmono" x="452" y="178" font-size="11" font-weight="600" text-anchor="middle" fill="var(--purple)">&divide;1.60</text>
+        <text class="svgmono" x="452" y="216" font-size="10" text-anchor="middle" fill="var(--muted)">$0.77</text>
+        <!-- 6 -->
+        <text class="svgmono" x="538" y="192" font-size="10.5" font-weight="600" text-anchor="middle" fill="var(--orange)">+4%</text>
+        <text class="svgmono" x="538" y="216" font-size="10" text-anchor="middle" fill="var(--muted)">$0.80</text>
+        <!-- 7 -->
+        <text class="svgmono" x="624" y="194" font-size="11" font-weight="600" text-anchor="middle" fill="var(--teal)">&divide;1.54</text>
+        <text class="svgmono" x="624" y="232" font-size="10" text-anchor="middle" fill="var(--muted)">$0.52</text>
+        <!-- 8 -->
+        <text class="svgmono" x="710" y="210" font-size="11.5" font-weight="600" text-anchor="middle" fill="var(--ink)">$0.518</text>
+      </g>
+
+      <!-- Callout pill -->
+      <g class="node">
+        <rect x="470" y="42" width="276" height="44" rx="6" fill="#fff" stroke="var(--fig-border)" stroke-width="1"/>
+        <text class="svgmono" x="484" y="60" font-size="10.5" font-weight="600" fill="var(--teal)">51.6× modeled reduction ($26.75 &rarr; $0.52)</text>
+        <text class="svgmono" x="484" y="76" font-size="9.2" fill="var(--muted)">Includes 3.62 input tokens prefill per output token</text>
+      </g>
+
+      <!-- X-axis labels (two-line) -->
+      <g class="node">
+        <text class="svgmono" x="108" y="270" font-size="9.5" text-anchor="middle" fill="var(--ink)">Baseline</text>
+        <text class="svgmono" x="108" y="282" font-size="8.6" text-anchor="middle">671B MHA</text>
+
+        <text class="svgmono" x="194" y="270" font-size="9.5" text-anchor="middle" fill="var(--ink)">+ MoE</text>
+        <text class="svgmono" x="194" y="282" font-size="8.6" text-anchor="middle">37B active</text>
+
+        <text class="svgmono" x="280" y="270" font-size="9.5" text-anchor="middle" fill="var(--ink)">+ MLA</text>
+        <text class="svgmono" x="280" y="282" font-size="8.6" text-anchor="middle">57× KV cut</text>
+
+        <text class="svgmono" x="366" y="270" font-size="9.5" text-anchor="middle" fill="var(--ink)">+ EP144</text>
+        <text class="svgmono" x="366" y="282" font-size="8.6" text-anchor="middle">DP attn</text>
+
+        <text class="svgmono" x="452" y="270" font-size="9.5" text-anchor="middle" fill="var(--ink)">+ FP8</text>
+        <text class="svgmono" x="452" y="282" font-size="8.6" text-anchor="middle">2× GEMM</text>
+
+        <text class="svgmono" x="538" y="270" font-size="9.5" text-anchor="middle" fill="var(--ink)">+ MTP</text>
+        <text class="svgmono" x="538" y="282" font-size="8.6" text-anchor="middle">speculative</text>
+
+        <text class="svgmono" x="624" y="270" font-size="9.5" text-anchor="middle" fill="var(--ink)">+ Disk KV</text>
+        <text class="svgmono" x="624" y="282" font-size="8.6" text-anchor="middle">56.3% hits</text>
+
+        <text class="svgmono" x="710" y="270" font-size="9.5" text-anchor="middle" fill="var(--ink)" font-weight="600">Day 6</text>
+        <text class="svgmono" x="710" y="282" font-size="8.6" text-anchor="middle">reported</text>
+      </g>
+
+      <!-- Source legend -->
+      <g class="node" transform="translate(82,312)">
+        <rect x="0" y="-8" width="10" height="10" rx="2" fill="var(--blue)"/>
+        <text class="svgmono" x="15" y="0" font-size="9.5">V3 config (analytic)</text>
+        <rect x="154" y="-8" width="10" height="10" rx="2" fill="var(--teal)"/>
+        <text class="svgmono" x="169" y="0" font-size="9.5">Day 6 production</text>
+        <rect x="292" y="-8" width="10" height="10" rx="2" fill="var(--purple)"/>
+        <text class="svgmono" x="307" y="0" font-size="9.5">H800 hardware spec</text>
+        <rect x="444" y="-8" width="10" height="10" rx="2" fill="var(--orange)"/>
+        <text class="svgmono" x="459" y="0" font-size="9.5">V3 paper (SLO compute trade-off)</text>
+      </g>
+
+      <g class="node">
+        <text class="svgmono" x="62" y="338" font-size="9.2">Calibrated roofline (s_decode=25.4%, s_prefill=20.3%); intermediate multipliers depend on stacking order.</text>
+      </g>
+    </svg>
+    <figcaption><span class="fn">Figure 5</span>Analytic cost-per-million-output-tokens waterfall on H800 GPUs at
+    $2/GPU-hour, anchored to DeepSeek's Day 6 reported all-in cost ($0.518/M). Bars represent marginal drops (or rise)
+    as each architectural and systems layer is added sequentially.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr><th>Stage (cumulative)</th><th class="n">Decode</th><th class="n">Prefill</th><th class="n">All-in / 1M</th><th class="n">Step</th><th class="n">Batch / GPU</th><th>Regime / limiter</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Baseline: dense 671B MHA, BF16 (32 GPUs)</td><td class="n">$13.24</td><td class="n">$13.51</td><td class="n"><strong>$26.75</strong></td><td class="n">&ndash;</td><td class="n">1.5 (48)</td><td>memory · KV cache</td></tr>
+      <tr><td>+ MoE (37.5B active)</td><td class="n">$11.60</td><td class="n">$0.85</td><td class="n">$12.45</td><td class="n">&divide;2.15</td><td class="n">1.5 (48)</td><td>memory · KV cache</td></tr>
+      <tr><td>+ MLA (57&times; smaller KV cache)</td><td class="n">$1.86</td><td class="n">$0.87</td><td class="n">$2.73</td><td class="n">&divide;4.55</td><td class="n">10.7 (342)</td><td>memory · KV cache</td></tr>
+      <tr><td>+ Expert parallelism (EP144, DP attn)</td><td class="n">$0.35</td><td class="n">$0.87</td><td class="n">$1.23</td><td class="n">&divide;2.23</td><td class="n">78.6 (11,323)</td><td>compute · 20 tok/s SLO</td></tr>
+      <tr><td>+ FP8 (1B weights, 2&times; GEMM peak)</td><td class="n">$0.27</td><td class="n">$0.50</td><td class="n">$0.77</td><td class="n">&divide;1.60</td><td class="n">102.8 (14,800)</td><td>compute · 20 tok/s SLO</td></tr>
+      <tr><td>+ MTP speculative decoding (1.8&times; TPS)</td><td class="n">$0.30</td><td class="n">$0.50</td><td class="n">$0.80</td><td class="n">+3.9%</td><td class="n">92.5 (13,320)</td><td>compute · 20 tok/s SLO</td></tr>
+      <tr class="hl"><td>+ On-disk KV cache (56.3% prefix hits)</td><td class="n">$0.30</td><td class="n">$0.22</td><td class="n"><strong>$0.52</strong></td><td class="n">&divide;1.54</td><td class="n">92.5 (13,320)</td><td>compute · 20 tok/s SLO</td></tr>
+      <tr><td><em>DeepSeek Day 6 reported (unmodeled)</em></td><td class="n"><em>$0.300</em></td><td class="n"><em>$0.218</em></td><td class="n"><em>$0.518</em></td><td class="n"></td><td class="n"><em>~88.1 est.</em></td><td><em>$87,072 / 168B out</em></td></tr>
+    </tbody>
+  </table>
+
+  <p>Three structural findings stand out from the decomposition:</p>
+  <ul>
+    <li><strong>MoE alone fixes prefill, not decode.</strong> Dropping active parameters from 671B to 37.5B slashes
+    prefill share 15.9&times; ($13.51 to $0.85), but decode remains memory-capacity bound at batch 48 (1.5 seq/GPU)
+    because the 19.94 GB/sequence MHA cache leaves no room to expand batch size.</li>
+    <li><strong>MLA and EP144 jointly trigger the compute-bound transition.</strong> MLA cuts KV cache per sequence from
+    19.94 GB to 0.351 GB, lifting 32-GPU batch from 48 to 342 (&divide;4.55 all-in). Under TP8, however, the shared MLA
+    latent must be replicated across all 8 TP ranks. Switching to EP144 with data-parallel attention eliminates that
+    8&times; replication, expanding cluster batch to 11,323 sequences (78.6/GPU) and crossing from memory-bound to
+    compute-bound at the 20 tok/s/user SLO (&divide;2.23).</li>
+    <li><strong>MTP trades a small compute premium for latency headroom once compute-bound.</strong> At the EP144+FP8
+    compute roof, verifying 2 tokens consumes 2&times; the FLOPs while yielding 1.8&times; committed tokens, nudging
+    raw decode cost from $0.27 to $0.30/M (+3.9% all-in). Its operational value in production is holding per-user
+    speed above 20 tok/s (or raising per-user responsiveness during lower-traffic periods) without shrinking batch
+    below compute-efficient regimes.</li>
+  </ul>
+
+  <p class="note"><strong>Accounting scope of DeepSeek's Day 6 figure.</strong> DeepSeek's February 27–28, 2025 trace
+  reports 226.75 average 8&times;H800 nodes (278 peak) at an assumed $2/GPU-hour lease rate ($87,072/day) serving 608B
+  input tokens (56.3% disk-cache hits) and 168B output tokens, yielding $0.518/M all-in raw GPU cost ($0.300/M decode,
+  $0.060/M input including hits). DeepSeek's widely cited 545% "cost profit margin" ($562,027 theoretical daily revenue
+  at R1 list pricing) explicitly excludes free web/app usage, off-peak discounts, V3 lower list pricing, capex above
+  rental, staffing, storage, networking, and R&amp;D. It is evidence of very low marginal serving cost, not a corporate
+  profit-and-loss statement.</p>
+</section>
+
+<section id="limits">
+  <h2>8 · Limitations</h2>
+  <ul>
+    <li><strong>No model quality evaluation.</strong> All micro-architecture runs use random weights. Claims that MLA
+    matches MHA quality at 57&times; smaller KV footprint and that fine-grained MoE matches dense quality at 37B active
+    parameters rest on the DeepSeek-V2 and DeepSeek-V3 papers, not on perplexity or downstream benchmarks here.</li>
+    <li><strong>Single-device MPS lacks datacenter systems kernels.</strong> Custom Hopper kernels (FlashMLA at
+    3,000 GB/s, DeepGEMM at 1,350+ FP8 TFLOPS, DeepEP overlapped all-to-all) and FP8 tensor cores do not run on Apple
+    MPS. The single-GPU MoE implementation incurs a per-layer host sync and small per-expert token counts, which is why
+    it underperforms equal-active dense on the micro-benchmark.</li>
+    <li><strong>Un-trained MTP draft head.</strong> Section 6 combines measured two-token verification step latency with
+    DeepSeek-V3's reported 85–90% acceptance rate; acceptance rates vary by domain and temperature in live workloads.</li>
+    <li><strong>Calibrated and order-dependent cost waterfall.</strong> The roofline's final bar matches DeepSeek's
+    $0.518/M figure by construction through the fitted compute efficiencies (25.4% decode, 20.3% prefill). Intermediate
+    multipliers shift if features are reordered (for example, adding FP8 before EP144) or if the 60% HBM bandwidth
+    assumption changes.</li>
+    <li><strong>Host timing variance.</strong> Unified-memory measurements on a 16 GB macOS host exhibit roughly
+    &plusmn;10–15% run-to-run variance at the largest batch sizes despite warmup and median-of-medians aggregation.</li>
+  </ul>
+</section>
+
+<section id="repro">
+  <h2>9 · Reproducibility</h2>
+  <pre># Run the complete verification, micro-benchmark, and roofline suite (~120 s on Apple M4)
+./run_all.sh
+
+# Or execute each stage individually:
+.venv/bin/python test_model.py       # fp32 exactness checks (MLA absorbed == naive, cache, MoE)
+.venv/bin/python bench_kv_cache.py   # measured micro-arch + analytic V3 / Llama-3-70B KV capacity
+.venv/bin/python bench_decode.py     # throughput vs batch (2k ctx) &amp; 2 GiB KV budget sweep
+.venv/bin/python bench_moe.py        # dense vs MoE at equal-active and equal-total params + 4k FFN
+.venv/bin/python bench_mtp.py        # T=1 vs T=2 verification step cost across batch 1..256
+.venv/bin/python cost_model.py       # calibrated H800 serving roofline and cost waterfall</pre>
+  <p class="note">All empirical JSON logs (<code>kv_cache.json</code>, <code>decode.json</code>, <code>moe.json</code>,
+  <code>mtp.json</code>, <code>cost_model.json</code>) were generated in a single 120-second pass on Apple M4 (16 GB,
+  macOS 15.5, PyTorch 2.14.1 MPS FP16) with zero manual overrides.</p>
+</section>
+
+<section id="appendix">
+  <h2>Appendix · Roofline parameters and primary sources</h2>
+  <details>
+    <summary>Show fixed inputs, assumptions, and calibrated roofline parameters</summary>
+    <table>
+      <thead>
+        <tr><th>Parameter</th><th>Category</th><th class="n">Value</th><th>Source / note</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>H800 SXM5 compute (BF16 / FP8)</td><td>fixed spec</td><td class="n">989 / 1,979 TFLOPS</td><td>NVIDIA H100/H800 datasheet</td></tr>
+        <tr><td>H800 SXM5 HBM3 (capacity / BW)</td><td>fixed spec</td><td class="n">80 GB / 3.35 TB/s</td><td>NVLink cut to 400 GB/s on H800</td></tr>
+        <tr><td>GPU rental rate</td><td>fixed input</td><td class="n">$2.00 / GPU-hr</td><td>DeepSeek-V3 report &amp; Day 6</td></tr>
+        <tr><td>V3 total / active / routed params</td><td>fixed config</td><td class="n">671.0B / 37.5B / 653.9B</td><td>V3 <code>config.json</code> (excl. 14B MTP)</td></tr>
+        <tr><td>Mean KV length / input:output ratio</td><td>fixed telemetry</td><td class="n">4,989 tok / 3.619</td><td>Day 6 (608B in / 168B out)</td></tr>
+        <tr><td>Disk KV cache hit rate</td><td>fixed telemetry</td><td class="n">56.3%</td><td>Day 6 (342B of 608B input tokens)</td></tr>
+        <tr><td>Latency SLO / MTP speedup</td><td>fixed telemetry</td><td class="n">20 tok/s / 1.80&times;</td><td>Day 6 (20–22 tok/s) &amp; V3 &sect;5.4.3</td></tr>
+        <tr><td>Achieved HBM bandwidth / usable HBM</td><td>assumed</td><td class="n">60% / 90%</td><td>10% reserved for activations</td></tr>
+        <tr><td>Non-EP serving group / prefill avg ctx</td><td>assumed</td><td class="n">32 GPUs / 2,494.5</td><td>TP8&times;PP4; mean causal position</td></tr>
+        <tr class="hl"><td>Calibrated compute efficiency (dec / pre)</td><td>fitted</td><td class="n"><strong>25.4% / 20.3%</strong></td><td>Matches 14.8k dec &amp; 73.7k pre / node</td></tr>
+      </tbody>
+    </table>
+  </details>
+  <details>
+    <summary>Show primary literature and configuration sources</summary>
+    <ul>
+      <li>DeepSeek-AI (2024). <em>DeepSeekMoE: Towards Ultimate Expert Specialization in Mixture-of-Experts Language Models</em>. <a href="https://arxiv.org/abs/2401.06066">arXiv:2401.06066</a>.</li>
+      <li>DeepSeek-AI (2024). <em>DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model</em> (MLA &amp; weight absorption, &minus;93.3% KV cache, 5.76&times; max throughput). <a href="https://arxiv.org/abs/2405.04434">arXiv:2405.04434</a>.</li>
+      <li>DeepSeek-AI (2024). <em>DeepSeek-V3 Technical Report</em> (671B/37B, FP8, MTP 85–90% acceptance and 1.8&times; TPS, $2/H800-hr). <a href="https://arxiv.org/abs/2412.19437">arXiv:2412.19437</a>.</li>
+      <li>DeepSeek-AI (2025). <em>DeepSeek-V3/R1 Inference System Overview</em> (Open Source Week Day 6: EP144 decode, 14.8k/73.7k tok/s per node, 56.3% cache hit, $87,072/day, 608B in / 168B out, 4,989 avg KV). <a href="https://github.com/deepseek-ai/open-infra-index/blob/main/202502OpenSourceWeek/day_6_one_more_thing_deepseekV3R1_inference_system_overview.md">open-infra-index</a>.</li>
+      <li>DeepSeek-AI (2025). <em>Insights into DeepSeek-V3: Scaling Challenges and Reflections on Hardware for AI Architectures</em> (ISCA 2025, KV/token &amp; GFLOPS/token comparisons). <a href="https://arxiv.org/html/2505.09343">arXiv:2505.09343</a>.</li>
+      <li>Model configurations: <a href="https://huggingface.co/deepseek-ai/DeepSeek-V3/blob/main/config.json">DeepSeek-V3 config.json</a> and <a href="https://huggingface.co/NousResearch/Meta-Llama-3-70B/blob/main/config.json">Llama-3-70B config.json</a>.</li>
+    </ul>
+  </details>
+</section>
+
+<footer>
+  <p>Pasan Gimhana · November 2026 · <a href="../">all research</a> ·
+  text licensed <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></p>
+</footer>
+
+</main>
+
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\(',right:'\\)',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code','option','svg'],throwOnError:false});"></script>
+<script>
+/* reveal figures on scroll (only when JS is present) */
+document.documentElement.classList.add('js-anim');
+const figs = document.querySelectorAll('.fig');
+setTimeout(() => figs.forEach(f => f.classList.add('in')), 2500);
+if ('IntersectionObserver' in window) {
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        e.target.classList.add('in');
+        io.unobserve(e.target);
+      }
+    });
+  }, { threshold: 0.2 });
+  figs.forEach(f => io.observe(f));
+} else {
+  figs.forEach(f => f.classList.add('in'));
+}
+
+/* interactive batch-size inspector for Figure 3 (exact decode.json measurements) */
+const DECODE_STOPS = [
+  {
+    label: 'B = 1',
+    x: 72.0,
+    mha: { b: 1, tps: 98, ms: 10.2, x: 72.0, y: 246.2 },
+    gqa: { b: 1, tps: 140, ms: 7.2, x: 72.0, y: 243.7 },
+    mla: { b: 1, tps: 91, ms: 10.9, x: 72.0, y: 246.6 },
+    moe: { b: 1, tps: 53, ms: 18.9, x: 72.0, y: 248.9 },
+    note: 'latency-bound; MLA/MHA = 0.93×'
+  },
+  {
+    label: 'B = 4',
+    x: 226.0,
+    mha: { b: 4, tps: 479, ms: 8.4, x: 226.0, y: 223.6 },
+    gqa: { b: 4, tps: 505, ms: 7.9, x: 226.0, y: 222.0 },
+    mla: { b: 4, tps: 463, ms: 8.6, x: 226.0, y: 224.5 },
+    moe: { b: 4, tps: 193, ms: 20.8, x: 226.0, y: 240.5 },
+    note: 'KV traffic small; MLA/MHA = 0.97×'
+  },
+  {
+    label: 'B = 16',
+    x: 380.0,
+    mha: { b: 16, tps: 892, ms: 17.9, x: 380.0, y: 199.0 },
+    gqa: { b: 16, tps: 1081, ms: 14.8, x: 380.0, y: 187.7 },
+    mla: { b: 16, tps: 1007, ms: 15.9, x: 380.0, y: 192.1 },
+    moe: { b: 16, tps: 644, ms: 24.8, x: 380.0, y: 213.7 },
+    note: 'MLA pulls ahead of MHA (1.13×)'
+  },
+  {
+    label: 'B = 64',
+    x: 534.0,
+    mha: { b: 64, tps: 1355, ms: 47.2, x: 534.0, y: 171.5 },
+    gqa: { b: 64, tps: 2815, ms: 22.7, x: 534.0, y: 84.7 },
+    mla: { b: 64, tps: 2325, ms: 27.5, x: 534.0, y: 113.8 },
+    moe: { b: 64, tps: 1425, ms: 44.9, x: 534.0, y: 167.3 },
+    note: 'MHA over 2 GiB budget (3.0 GiB); MLA/MHA = 1.72×'
+  },
+  {
+    label: 'B = 128',
+    x: 611.0,
+    mha: null,
+    gqa: { b: 128, tps: 3099, ms: 41.3, x: 611.0, y: 67.8 },
+    mla: { b: 128, tps: 2761, ms: 46.4, x: 611.0, y: 87.9 },
+    moe: { b: 128, tps: 1907, ms: 67.1, x: 611.0, y: 138.7 },
+    note: 'MHA skipped (6.1 GiB > 3.5 GiB cap)'
+  },
+  {
+    label: '2 GiB KV Cap',
+    x: null,
+    mha: { b: 42, tps: 1165, ms: 36.1, x: 487.2, y: 182.8 },
+    gqa: { b: 170, tps: 3127, ms: 54.4, x: 642.5, y: 66.2 },
+    mla: { b: 227, tps: 2844, ms: 79.8, x: 674.6, y: 83.0 },
+    moe: { b: 227, tps: 1909, ms: 118.9, x: 674.6, y: 138.6 },
+    note: 'equal memory: MLA 5.40× batch, 2.44× tok/s vs MHA'
+  },
+  {
+    label: 'B = 256',
+    x: 688.0,
+    mha: null,
+    gqa: { b: 256, tps: 2841, ms: 90.1, x: 688.0, y: 83.2 },
+    mla: { b: 256, tps: 2602, ms: 98.4, x: 688.0, y: 97.4 },
+    moe: { b: 256, tps: 1749, ms: 146.4, x: 688.0, y: 148.1 },
+    note: 'MHA skipped (12.1 GiB); all models past 2 GiB cap'
+  }
+];
+
+const slider = document.getElementById('batch-slider');
+const out = document.getElementById('batch-out');
+const cross = document.getElementById('dec-crosshair');
+const mk = {
+  mha: document.getElementById('mk-mha'),
+  gqa: document.getElementById('mk-gqa'),
+  mla: document.getElementById('mk-mla'),
+  moe: document.getElementById('mk-moe')
+};
+
+function placeMarker(el, pt) {
+  if (!el) return;
+  if (!pt) {
+    el.setAttribute('opacity', '0');
+    return;
+  }
+  el.setAttribute('cx', pt.x);
+  el.setAttribute('cy', pt.y);
+  el.setAttribute('opacity', '0.9');
+}
+
+function fmt(n) { return n.toLocaleString('en-US'); }
+
+if (slider && out) {
+  const update = () => {
+    const s = DECODE_STOPS[+slider.value];
+    placeMarker(mk.mha, s.mha);
+    placeMarker(mk.gqa, s.gqa);
+    placeMarker(mk.mla, s.mla);
+    placeMarker(mk.moe, s.moe);
+    if (cross) {
+      if (s.x !== null) {
+        cross.setAttribute('x1', s.x);
+        cross.setAttribute('x2', s.x);
+        cross.setAttribute('opacity', '0.35');
+      } else {
+        cross.setAttribute('opacity', '0');
+      }
+    }
+    const mhaStr = s.mha ? `MHA(B=${s.mha.b}): ${fmt(s.mha.tps)} tok/s (${s.mha.ms} ms)` : 'MHA: OOM skipped';
+    out.innerHTML =
+      `<b>${s.label}</b> · <span class="tag-teal">MLA(B=${s.mla.b}): ${fmt(s.mla.tps)} tok/s (${s.mla.ms} ms)</span> · ` +
+      `GQA(B=${s.gqa.b}): ${fmt(s.gqa.tps)} · <span class="tag-orange">MoE+MLA: ${fmt(s.moe.tps)}</span> · ${mhaStr}<br>` +
+      `<span style="color:var(--muted)">${s.note}</span>`;
+  };
+  slider.addEventListener('input', update);
+  update();
+}
+</script>
+</body>
+</html>

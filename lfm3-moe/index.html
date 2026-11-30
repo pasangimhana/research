@@ -1,0 +1,2050 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dense-to-MoE upcycling of hybrid language models</title>
+<meta name="description" content="An empirical systems study of FFN slicing, parameter-matched narrow-dense controls, and inference crossover on LFM3-1.7B and Qwen3.5-0.8B.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,300..700;1,8..60,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#263238; --muted:#66717C; --rule:#DDE2E6; --light:#F3F5F7;
+    --blue:#0072B2; --orange:#D55E00; --teal:#009E73; --purple:#CC79A7;
+    --paper:#FCFCFB; --max:800px;
+    --blue-faint:rgba(0,114,178,.07); --teal-faint:rgba(0,158,115,.07);
+    --orange-faint:rgba(213,94,0,.07); --fig-bg:#F8F9FA; --fig-border:#E8ECEF;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; background:var(--paper); color:var(--ink);
+    font-family:"Source Serif 4", Georgia, "Times New Roman", serif;
+    font-size:17px; line-height:1.66; font-optical-sizing:auto;
+    -webkit-font-smoothing:antialiased;
+  }
+  .mono{font-family:"JetBrains Mono", ui-monospace, Menlo, monospace; font-size:.86em; letter-spacing:-.01em}
+  .wrap{max-width:var(--max); margin:0 auto; padding:0 28px}
+
+  /* --- header --- */
+  header{padding:74px 0 28px; border-top:3px solid var(--blue)}
+  .kicker{font-family:"JetBrains Mono",monospace; font-size:11px; letter-spacing:.16em;
+          text-transform:uppercase; color:var(--blue)}
+  h1{font-size:38px; line-height:1.15; letter-spacing:-.015em; margin:16px 0 10px; font-weight:600}
+  .sub{font-size:19px; color:var(--muted); font-style:italic; margin:0 0 22px}
+  .byline{font-size:14px; color:var(--muted)}
+  .byline a{color:var(--blue); text-decoration:none; border-bottom:1px solid rgba(0,114,178,.25)}
+  .byline a:hover{border-bottom-color:var(--blue)}
+  nav.top{display:flex; flex-wrap:wrap; gap:8px; margin-top:20px; font-size:13.5px}
+  nav.top a{color:var(--muted); text-decoration:none; padding:4px 12px; border-radius:20px;
+            border:1px solid transparent; transition:all .2s ease}
+  nav.top a:hover{color:var(--blue); background:var(--blue-faint); border-color:rgba(0,114,178,.15)}
+
+  /* --- sections --- */
+  section{padding:32px 0; border-top:1px solid var(--rule)}
+  section:first-of-type{border-top:none}
+  section:last-of-type{padding-bottom:10px}
+  h2{font-size:13px; font-family:"JetBrains Mono",monospace; letter-spacing:.14em;
+     text-transform:uppercase; color:var(--blue); margin:0 0 18px; font-weight:500}
+  h3{font-size:18px; margin:28px 0 10px; font-weight:600}
+  p{margin:0 0 14px}
+  .abstract{font-size:16.5px; color:#33403f}
+  .abstract strong{font-weight:600}
+  .lede{font-size:19px; color:var(--muted); font-style:italic}
+  code{font-family:"JetBrains Mono",monospace; font-size:.82em; background:var(--light);
+       border:1px solid var(--rule); border-radius:3px; padding:1px 4px}
+  ul{padding-left:22px}
+  li{margin-bottom:6px}
+
+  /* --- equations --- */
+  .eq{margin:22px 0; text-align:center; overflow-x:auto; font-size:1.05em}
+  .eq .katex{font-size:1.06em}
+  .eq + .eq{margin-top:-8px}
+  .katex-display{margin:.6em 0}
+
+  /* --- figures --- */
+  figure{margin:28px 0; padding:20px 20px 16px; background:var(--fig-bg); border:1px solid var(--fig-border);
+         border-radius:8px}
+  figure svg{width:100%; height:auto; display:block; overflow:visible}
+  figcaption{font-size:13px; color:var(--muted); line-height:1.5; margin-top:14px;
+             padding-top:12px; border-top:1px solid var(--fig-border)}
+  figcaption .fn{font-family:"JetBrains Mono",monospace; color:var(--blue); margin-right:6px; font-weight:500}
+
+  /* --- tables --- */
+  .tbl-wrap{overflow-x:auto; margin:20px 0}
+  table{width:100%; border-collapse:collapse; font-size:14px; margin:20px 0;
+        font-variant-numeric:tabular-nums}
+  .tbl-wrap table{margin:0}
+  thead tr{border-bottom:2px solid var(--ink)}
+  th{text-align:left; font-weight:600; font-size:11.5px; letter-spacing:.06em; text-transform:uppercase;
+     color:var(--muted); padding:10px 10px 9px; border-bottom:none}
+  th.n{text-align:right}
+  td{padding:9px 10px; border-bottom:1px solid var(--rule)}
+  tbody tr:last-child td{border-bottom:2px solid var(--ink)}
+  tbody tr:nth-child(even){background:rgba(0,0,0,.018)}
+  tbody tr{transition:background .15s ease}
+  tbody tr:hover{background:rgba(0,114,178,.04)}
+  td.n{text-align:right; font-family:"JetBrains Mono",monospace; font-size:12.5px}
+  .hl{background:var(--teal-faint) !important; border-left:3px solid var(--teal)}
+  .hl td:first-child{padding-left:8px}
+
+  /* --- callouts --- */
+  .note{background:var(--light); border-radius:6px; padding:16px 18px 16px 22px; font-size:14.5px;
+        color:#3b4744; border-left:3px solid var(--blue)}
+  details{margin:14px 0}
+  summary{cursor:pointer; font-size:14px; color:var(--blue); font-family:"JetBrains Mono",monospace;
+          transition:color .15s}
+  summary:hover{color:var(--ink)}
+
+  /* --- code blocks --- */
+  pre{background:#1b2124; color:#e6ebee; padding:18px 20px 18px 24px; border-radius:6px; overflow-x:auto;
+      font-family:"JetBrains Mono",monospace; font-size:12.5px; line-height:1.7;
+      border-left:3px solid var(--blue)}
+
+  /* ---------- figure animation ---------- */
+  .js-anim .fig .edge{stroke:var(--ink); stroke-width:1.1; fill:none;
+             stroke-dasharray:var(--len,240); stroke-dashoffset:var(--len,240);
+             transition:stroke-dashoffset 1.1s cubic-bezier(.3,.8,.3,1)}
+  .js-anim .fig.in .edge{stroke-dashoffset:0}
+  .js-anim .fig .node{opacity:0; transform:translateY(6px); transition:opacity .5s ease, transform .5s ease}
+  .js-anim .fig.in .node{opacity:1; transform:none}
+  .js-anim .fig .bar{transform:scaleY(0); transform-origin:bottom; transform-box:fill-box;
+            transition:transform .9s cubic-bezier(.2,.8,.2,1)}
+  .js-anim .fig.in .bar{transform:scaleY(1)}
+  .js-anim .fig .trace{stroke-dasharray:var(--len,600); stroke-dashoffset:var(--len,600);
+              transition:stroke-dashoffset 1.4s ease .2s}
+  .js-anim .fig.in .trace{stroke-dashoffset:0}
+  .js-anim .fig .dot{opacity:0; transition:opacity .4s ease}
+  .js-anim .fig.in .dot{opacity:1}
+  .js-anim .fig .cell{opacity:0; transition:opacity .4s ease}
+  .js-anim .fig.in .cell{opacity:1}
+  @media (prefers-reduced-motion: reduce){
+    .js-anim .fig .edge,.js-anim .fig .node,.js-anim .fig .bar,.js-anim .fig .trace,
+    .js-anim .fig .dot,.js-anim .fig .cell{transition:none; opacity:1; transform:none; stroke-dashoffset:0}
+  }
+  @media print{
+    .js-anim .fig .edge,.js-anim .fig .node,.js-anim .fig .bar,.js-anim .fig .trace,
+    .js-anim .fig .dot,.js-anim .fig .cell{opacity:1; transform:none; stroke-dashoffset:0}
+    figure{break-inside:avoid; border:1px solid #ccc}
+  }
+
+  /* ---------- interactive bits ---------- */
+  .controls{display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin:10px 0 4px;
+            font-size:13.5px; color:var(--muted); font-family:"JetBrains Mono",monospace;
+            background:var(--paper); padding:10px 14px; border-radius:6px; border:1px solid var(--fig-border)}
+  input[type=range]{-webkit-appearance:none; appearance:none; width:190px; height:6px;
+    background:var(--rule); border-radius:3px; outline:none}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none; appearance:none; width:18px; height:18px;
+    background:#fff; border:2px solid var(--blue); border-radius:50%; cursor:pointer;
+    box-shadow:0 1px 3px rgba(0,0,0,.15); transition:box-shadow .15s}
+  input[type=range]::-webkit-slider-thumb:hover{box-shadow:0 1px 6px rgba(0,114,178,.35)}
+  input[type=range]::-moz-range-thumb{width:18px; height:18px; background:#fff; border:2px solid var(--blue);
+    border-radius:50%; cursor:pointer}
+  input[type=range]::-moz-range-track{height:6px; background:var(--rule); border-radius:3px}
+  .readout{color:var(--ink); font-size:12.5px; line-height:1.5}
+  .readout b{color:var(--blue); font-weight:500}
+  .readout .t{color:var(--teal); font-weight:500}
+
+  /* --- footer --- */
+  footer{padding:40px 0 70px; font-size:13px; color:var(--muted); text-align:center;
+         border-top:1px solid var(--rule)}
+  footer a{color:var(--blue)}
+
+  .svgtext{font-family:"Source Serif 4", Georgia, serif; fill:var(--ink)}
+  .svgmono{font-family:"JetBrains Mono", monospace; fill:var(--muted)}
+  .svglabel{font-family:"JetBrains Mono", monospace; font-size:10px}
+  .gridline{stroke:var(--rule); stroke-width:0.8; stroke-dasharray:3 4}
+
+  @media (max-width:640px){
+    h1{font-size:30px} body{font-size:16px} header{padding:48px 0 24px}
+    figure{padding:14px 12px 12px}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="kicker">Technical report · November 2026</div>
+    <h1>Dense-to-MoE upcycling of hybrid language models</h1>
+    <p class="sub">An empirical systems study of FFN slicing, narrow-dense controls, and inference crossover</p>
+    <div class="byline">
+      Pasan Gimhana ·
+      <a href="../">all research</a> ·
+      <a href="#repro">code</a>
+    </div>
+    <nav class="top">
+      <a href="#abstract">Abstract</a>
+      <a href="#method">Method</a>
+      <a href="#setup">Setup</a>
+      <a href="#quality">Quality</a>
+      <a href="#throughput">Throughput</a>
+      <a href="#routing">Routing</a>
+      <a href="#limits">Limitations</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="abstract">
+  <h2>Abstract</h2>
+  <p class="abstract">
+    Converting dense feed-forward networks into sparse Mixture-of-Experts (MoE) blocks promises reduced
+    per-token compute without pre-training from scratch. This report evaluates dense-to-MoE upcycling on two
+    sub-2B hybrid language models with distinct sequence mixers: LFM3-1.7B (gated short convolutions,
+    sliding-window attention, and global attention) and Qwen3.5-0.8B (Gated DeltaNet linear attention and
+    full attention). Each model is partitioned into 16 experts across 22 routed layers and recovered through
+    a 12.5M-token distillation pipeline costing under <span>$</span>3.50 in GPU rental, evaluated against an
+    active-parameter-matched narrow-dense control trained on the same budget.
+  </p>
+  <p class="abstract">
+    <strong>First, matched narrow-dense controls reach parity on token-level fidelity.</strong> On 2,560
+    separately sampled evaluation positions, upcycled MoEs achieve 64.9% top-1 teacher agreement (KL 0.66) on
+    LFM3-1.7B at 25% active FFN width and 75.9% (KL 0.287) on Qwen3.5-0.8B at 50% active width. Unrouted
+    narrow-dense controls of identical active width reach 65.3% (KL 0.62) and 75.0% (KL 0.304) under the same
+    distillation stream, leaving the router's marginal gain within roughly one percentage point.
+  </p>
+  <p class="abstract">
+    <strong>Second, next-token agreement does not preserve multi-step reasoning at this budget.</strong> On
+    the first 100 GSM8K test problems under greedy decoding with thinking disabled, accuracy falls from 74% to
+    2% (MoE) and 5% (narrow-dense) on LFM3-1.7B, and from 26% to 4% (MoE) and 3% (narrow-dense) on
+    Qwen3.5-0.8B. Autoregressive errors compound rapidly once per-token agreement drops below dense parity.
+  </p>
+  <p class="abstract">
+    <strong>Third, dispatch overhead dominates at small scale, while narrow-dense wins on both speed and
+    memory.</strong> With numerically verified real expert skipping on an NVIDIA A40, Qwen3.5-0.8B MoE never
+    overtakes the dense baseline in cached decode up to 1,024 concurrent requests (peaking at 0.90× dense),
+    whereas narrow-dense overtakes dense at 256 requests (1.02× decode, 1.98× isolated blocks) and saves 230
+    to 375 MB of GPU memory. On Apple M4 MPS, LFM3-1.7B's 25%-active MoE blocks cross dense between 64 and 256
+    requests (reaching 1.89× at 1,024), yet narrow-dense runs 3.2× to 4.3× dense across every load and cuts
+    peak memory by 1.5 GB.
+  </p>
+  <p class="abstract">
+    Together, these measurements establish two methodological requirements for dense-to-MoE upcycling studies:
+    benchmarking against an active-width-matched narrow-dense control, and reporting wall-clock sparse
+    dispatch alongside active-parameter arithmetic.
+  </p>
+</section>
+
+<section id="intro">
+  <h2>1 · Introduction</h2>
+  <p class="lede">Slicing a dense feed-forward layer into disjoint experts is algebraically exact, and
+  distilling a small fraction of active neurons recovers most next-token predictions at low cost. Whether
+  that conversion justifies routing over static pruning is an empirical systems question.</p>
+  <p>Published dense-to-MoE conversions predominantly target attention-only transformers at 7B parameters or
+  larger, and frequently report either active-parameter ratios without wall-clock sparse dispatch or
+  comparisons against the full dense teacher without an active-width-matched dense control. Both omissions
+  can obscure whether conditional routing adds measurable value over simply narrowing the feed-forward block
+  and applying the same recovery budget.</p>
+  <p>This study evaluates dense-to-MoE upcycling across two modern hybrid architectures whose sequence mixers
+  alternate between sub-quadratic recurrences or short convolutions and softmax attention. We treat three axes
+  as first-class experimental variables: low-budget distillation fidelity across hybrid block types, parity
+  against a parameter-matched narrow-dense control, and real-skip throughput and memory rooflines from single
+  requests to 1,024-way concurrency.</p>
+</section>
+
+<section id="background">
+  <h2>2 · Background</h2>
+  <p><strong>Structural FFN partitioning.</strong> Every gated feed-forward block computes a sum over hidden
+  neurons, allowing exact decomposition into disjoint experts by index partitioning (MoEfication, LaDiMo,
+  LLaMA-MoE) or activation-based clustering with explicit shared experts (CMoE, ExpertWeaver, DIVE). In
+  reported benchmarks, terminology around "sparsity" varies: CMoE and ExpertWeaver define 25% sparsity as 75%
+  active neurons, whereas our 4-of-16 LFM3 configuration keeps 25% of FFN neurons active (75% sparsity in
+  their convention) and our 8-of-16 Qwen3.5 configuration keeps 50% active. Comparisons across papers must
+  therefore align on active neuron share.</p>
+  <p><strong>Recovery objectives and budgets.</strong> Continual pre-training methods (LLaMA-MoE, ExpertWeaver,
+  Dense2MoE) recover sparse models over 200B to 225B tokens on large GPU clusters. Low-budget distillation
+  methods instead match teacher representations directly: MoEfication fits a router to a greedy per-token
+  activation target on roughly 500k inputs; LaDiMo minimizes layer-wise output error on captured dense
+  activations; ToMoE and MoEBERT apply forward KL divergence against teacher logits. Our pipeline combines
+  these established components sequentially on a 12.5M-token budget.</p>
+  <p><strong>Hybrid architectures and measured speed.</strong> Prior dense-to-MoE conversions focus on pure
+  attention transformers. Liquid AI's LFM3-1.7B mixes gated short convolutions with sliding-window and global
+  attention, while Qwen3.5-0.8B mixes Gated DeltaNet linear attention with full attention. Both retain
+  standard SwiGLU feed-forward blocks followed by residual normalization. Across published literature that
+  reports wall-clock GPU timings (MoEfication: 1.20× on V100 at 25% active; LaDiMo: +10% on vLLM; CMoE:
+  +14.8%; ExpertWeaver: 1.06× to 1.21× RPS on H100/A100), realized speedups fall substantially below
+  active-parameter ratios. Active-parameter arithmetic is therefore not a proxy for serving latency.</p>
+</section>
+
+<section id="method">
+  <h2>3 · Method</h2>
+
+  <figure class="fig" id="fig-pipeline">
+    <svg viewBox="0 0 960 280" role="img" aria-label="Four-stage pipeline: hybrid base models, 16-expert slicing and oracle router, two-stage distillation, and matched narrow-dense plus throughput controls">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7"
+                orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+          <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="var(--ink)"/>
+        </marker>
+      </defs>
+
+      <!-- stage background panels -->
+      <rect x="2" y="4" width="210" height="204" rx="8" fill="var(--orange-faint)" stroke="rgba(213,94,0,.14)" stroke-width="1"/>
+      <rect x="228" y="4" width="224" height="204" rx="8" fill="var(--blue-faint)" stroke="rgba(0,114,178,.14)" stroke-width="1"/>
+      <rect x="468" y="4" width="236" height="204" rx="8" fill="var(--teal-faint)" stroke="rgba(0,158,115,.14)" stroke-width="1"/>
+      <rect x="720" y="4" width="238" height="204" rx="8" fill="var(--light)" stroke="var(--fig-border)" stroke-width="1"/>
+
+      <!-- stage badges + titles -->
+      <g class="node">
+        <circle cx="18" cy="20" r="10" fill="var(--orange)" opacity=".88"/>
+        <text x="18" y="24" font-size="11" font-weight="600" text-anchor="middle" fill="#fff" font-family="JetBrains Mono, monospace">1</text>
+        <text class="svgmono" x="34" y="24" font-size="10.5" font-weight="500">HYBRID BASE</text>
+
+        <circle cx="244" cy="20" r="10" fill="var(--blue)" opacity=".88"/>
+        <text x="244" y="24" font-size="11" font-weight="600" text-anchor="middle" fill="#fff" font-family="JetBrains Mono, monospace">2</text>
+        <text class="svgmono" x="260" y="24" font-size="10.5" font-weight="500">SLICE &amp; ROUTER</text>
+
+        <circle cx="484" cy="20" r="10" fill="var(--teal)" opacity=".88"/>
+        <text x="484" y="24" font-size="11" font-weight="600" text-anchor="middle" fill="#fff" font-family="JetBrains Mono, monospace">3</text>
+        <text class="svgmono" x="500" y="24" font-size="10.5" font-weight="500">DISTILLATION</text>
+
+        <circle cx="736" cy="20" r="10" fill="var(--muted)" opacity=".9"/>
+        <text x="736" y="24" font-size="11" font-weight="600" text-anchor="middle" fill="#fff" font-family="JetBrains Mono, monospace">4</text>
+        <text class="svgmono" x="752" y="24" font-size="10.5" font-weight="500">CONTROLS &amp; SPEED</text>
+      </g>
+
+      <!-- (1) HYBRID BASE -->
+      <g class="node">
+        <rect x="14" y="42" width="186" height="62" rx="5" fill="#fff" stroke="rgba(213,94,0,.28)" stroke-width="1"/>
+        <text class="svgtext" x="24" y="61" font-size="13" font-weight="600">LFM3-1.7B</text>
+        <text class="svgmono" x="24" y="78" font-size="10">13 conv + 11 attn · 24L</text>
+        <text class="svgmono" x="24" y="94" font-size="10">d=2048 · FFN 7680</text>
+      </g>
+      <g class="node">
+        <rect x="14" y="114" width="186" height="62" rx="5" fill="#fff" stroke="rgba(213,94,0,.28)" stroke-width="1"/>
+        <text class="svgtext" x="24" y="133" font-size="13" font-weight="600">Qwen3.5-0.8B</text>
+        <text class="svgmono" x="24" y="150" font-size="10">18 DeltaNet + 6 attn · 24L</text>
+        <text class="svgmono" x="24" y="166" font-size="10">d=1024 · FFN 3584</text>
+      </g>
+      <g class="node">
+        <text class="svgmono" x="16" y="196" font-size="10">L0–L1 dense · L2–L23 routed</text>
+      </g>
+
+      <!-- (2) SLICE & ROUTER -->
+      <g class="node">
+        <rect x="240" y="42" width="200" height="58" rx="5" fill="#fff" stroke="rgba(0,114,178,.28)" stroke-width="1"/>
+        <text class="svgtext" x="252" y="61" font-size="13" font-weight="600">16-expert SwiGLU slice</text>
+        <text class="svgmono" x="252" y="78" font-size="10">contiguous disjoint blocks</text>
+        <text class="svgmono" x="252" y="92" font-size="10">top-4 (25%) / top-8 (50%)</text>
+      </g>
+      <g class="node">
+        <rect x="240" y="114" width="200" height="74" rx="5" fill="rgba(0,114,178,.09)" stroke="rgba(0,114,178,.3)" stroke-width="1"/>
+        <text class="svgtext" x="252" y="134" font-size="13" font-weight="600">greedy cosine oracle</text>
+        <text class="svgmono" x="252" y="151" font-size="10">linear router Wᵣx + bᵣ</text>
+        <text class="svgmono" x="252" y="166" font-size="10">BCE loss · 500k tokens</text>
+        <text class="svgmono" x="252" y="180" font-size="10">clean dense inputs</text>
+      </g>
+
+      <!-- (3) DISTILLATION -->
+      <g class="node">
+        <rect x="480" y="42" width="212" height="62" rx="5" fill="#fff" stroke="rgba(0,158,115,.3)" stroke-width="1"/>
+        <text class="svgtext" x="492" y="61" font-size="13" font-weight="600">layer-wise alignment</text>
+        <text class="svgmono" x="492" y="78" font-size="10">1 − cos(ŷₗ, yₗ) · 5M tokens</text>
+        <text class="svgmono" x="492" y="94" font-size="10">per-layer teacher inputs</text>
+      </g>
+      <g class="node">
+        <rect x="480" y="114" width="212" height="74" rx="5" fill="rgba(0,158,115,.1)" stroke="rgba(0,158,115,.32)" stroke-width="1"/>
+        <text class="svgtext" x="492" y="134" font-size="13" font-weight="600">whole-model logit KL</text>
+        <text class="svgmono" x="492" y="151" font-size="10">KL(p_dense ‖ p_student)</text>
+        <text class="svgmono" x="492" y="166" font-size="10">2M + 5M tokens (every 4th)</text>
+        <text class="svgmono" x="492" y="180" font-size="10">routers frozen / active</text>
+      </g>
+
+      <!-- (4) CONTROLS & SPEED -->
+      <g class="node">
+        <rect x="734" y="42" width="210" height="68" rx="5" fill="#fff" stroke="var(--rule)" stroke-width="1"/>
+        <text class="svgtext" x="746" y="61" font-size="13" font-weight="600">narrow-dense control</text>
+        <text class="svgmono" x="746" y="78" font-size="10">norm-pruned 1920 / 1792</text>
+        <text class="svgmono" x="746" y="94" font-size="10">identical 12M-tok budget</text>
+      </g>
+      <g class="node">
+        <rect x="734" y="120" width="210" height="68" rx="5" fill="#fff" stroke="var(--rule)" stroke-width="1"/>
+        <text class="svgtext" x="746" y="139" font-size="13" font-weight="600">eval &amp; roofline sweep</text>
+        <text class="svgmono" x="746" y="156" font-size="10">KL · top-1 · GSM8K (n=100)</text>
+        <text class="svgmono" x="746" y="172" font-size="10">real-skip B = 1 … 1024</text>
+      </g>
+
+      <!-- edges -->
+      <path class="edge" style="--len:45" d="M200 73 C214 73, 224 73, 238 73" marker-end="url(#ah)"/>
+      <path class="edge" style="--len:45" d="M200 145 C214 145, 224 145, 238 145" marker-end="url(#ah)"/>
+      <path class="edge" style="--len:25" d="M340 100 V112" marker-end="url(#ah)"/>
+      <path class="edge" style="--len:70" d="M440 151 C456 151, 460 73, 478 73" marker-end="url(#ah)"/>
+      <path class="edge" style="--len:25" d="M586 104 V112" marker-end="url(#ah)"/>
+      <path class="edge" style="--len:65" d="M692 151 C708 151, 714 76, 732 76" marker-end="url(#ah)"/>
+      <path class="edge" style="--len:45" d="M692 151 C708 151, 718 154, 732 154" marker-end="url(#ah)"/>
+
+      <!-- footnote -->
+      <g class="node">
+        <text class="svgmono" x="12" y="236" font-size="10.5">Sequence mixers (short conv, Gated DeltaNet, sliding/global attention) and embeddings stay frozen throughout.</text>
+        <text class="svgmono" x="12" y="253" font-size="10.5">Only the 22 routed FFN blocks (and their linear routers) receive gradient updates; the control trains identical layers with no router.</text>
+      </g>
+    </svg>
+    <figcaption><span class="fn">Figure 1</span>Upcycling and control pipeline. Both hybrid base models keep layers 0 and 1 dense and partition layers 2 through 23 into 16 contiguous SwiGLU experts. A linear router is fit to a greedy cosine oracle, followed by layer-wise cosine alignment and whole-model logit KL distillation. Every model is paired with an active-width-matched narrow-dense control trained on the same token stream.</figcaption>
+  </figure>
+
+  <h3>3.1 Exact SwiGLU slicing</h3>
+  <p>Both LFM3-1.7B and Qwen3.5-0.8B use bias-free SwiGLU feed-forward blocks of hidden dimension $d$ and
+  intermediate width $d_{\text{ff}}$. Partitioning the intermediate dimension into $E = 16$ contiguous
+  disjoint groups of $m = d_{\text{ff}} / E$ neurons expresses the dense block as an exact sum over
+  experts:</p>
+  <div class="eq">$$y(x) = W_{\text{down}}\bigl(\operatorname{SiLU}(W_{\text{gate}} x) \odot W_{\text{up}} x\bigr) = \sum_{e=1}^{E} y_e(x)$$</div>
+  <p>Following Liquid AI's native LFM2.5-24B-A2B layout (<code>num_dense_layers = 2</code>), layers 0 and 1
+  remain dense and layers 2 through 23 are routed. Summing all 16 experts in bf16 reproduces the dense
+  reference closely: max logit gap is 0.328 with 100% top-1 agreement on Qwen3.5-0.8B, and 0.875 on four
+  sanity prompts (97.8% top-1 agreement across 2,560 evaluation positions) on LFM3-1.7B.</p>
+
+  <h3>3.2 Greedy cosine oracle and linear router</h3>
+  <p>Because both architectures apply RMSNorm after the feed-forward residual path, output direction dominates
+  raw scale, so no $E/k$ output rescaling is applied. For each token representation $x$, a greedy oracle
+  selects a binary mask $M^\star(x) \in \{0,1\}^E$ of cardinality $k$ ($k=4$ on LFM3-1.7B; $k=8$ on
+  Qwen3.5-0.8B) by iteratively adding the expert that maximizes cosine similarity between the partial sum
+  and the full dense FFN output $y(x)$:</p>
+  <div class="eq">$$e_j = \arg\max_{e \notin S_{j-1}} \cos\!\left(\sum_{i \in S_{j-1}} y_i(x) + y_e(x),\; y(x)\right), \qquad j = 1, \dots, k$$</div>
+  <p>A per-layer linear router $r_l(x) = W_{r,l} x + b_{r,l} \in \mathbb{R}^E$ is trained with binary
+  cross-entropy against $M^\star(x)$ for 500k tokens on clean dense activations while expert weights remain
+  frozen. At inference, each routed layer computes the unweighted masked sum of its top-$k$ experts.</p>
+
+  <h3>3.3 Two-stage distillation</h3>
+  <p>Expert weights are initialized from the sliced teacher and cloned to fp32 master parameters for recovery
+  in two sequential stages, keeping all attention, convolution, DeltaNet, normalization, and embedding weights
+  frozen:</p>
+  <div class="eq">$$\mathcal{L}_{\text{layer}} = 1 - \cos\!\bigl(\hat{y}_l(x_l),\; y_l(x_l)\bigr)$$</div>
+  <div class="eq">$$\mathcal{L}_{\text{KL}} = \operatorname{KL}\!\bigl(p_{\text{dense}}(\cdot \mid x_{\lt t}) \,\|\, p_{\text{student}}(\cdot \mid x_{\lt t})\bigr)$$</div>
+  <p><strong>Layer-wise alignment (5M tokens).</strong> Each routed layer trains independently on clean dense
+  inputs with learning rate $10^{-4}$, while routers co-update against the oracle.</p>
+  <p><strong>Whole-model logit KL (2M + 5M = 7M tokens).</strong> Because layer-wise training never exposes
+  deeper layers to accumulated upstream approximation error, all 22 routed layers are jointly distilled
+  against teacher logits at every fourth sequence position (learning rate $3\times 10^{-5}$ with linear
+  decay to $0.1\times$, gradient clipping at 1.0). On LFM3-1.7B, routers remain frozen during whole-model
+  KL; on Qwen3.5-0.8B, routers continue updating toward the oracle on drifted inputs
+  (<code>router_lr = 3.33e-4</code>) to prevent expert abandonment.</p>
+
+  <h3>3.4 Parameter-matched narrow-dense control</h3>
+  <p>To isolate the value of conditional routing from raw active width, we construct a static narrow-dense
+  control for each model. In each of the 22 routed layers, hidden neurons are ranked by their weight-norm
+  product:</p>
+  <div class="eq">$$s_n = \lVert w_{\text{gate},n} \rVert_2 \cdot \lVert w_{\text{up},n} \rVert_2 \cdot \lVert w_{\text{down},n} \rVert_2$$</div>
+  <p>The top $k \cdot m$ neurons (1,920 on LFM3-1.7B; 1,792 on Qwen3.5-0.8B) form an unrouted dense FFN
+  matching the MoE's active MACs per token. Each control skips the initial 245 router-stage batches so that it
+  trains on the exact same 5M layer-wise and 2M + 5M whole-model KL token stream with identical optimizer
+  settings.</p>
+</section>
+
+<section id="setup">
+  <h2>4 · Experimental setup</h2>
+  <p>Table 1 summarizes both base models, upcycling geometries, and hardware configurations. Training text
+  combines FineWeb sample-10BT and WildChat-1M in 128-token sequences (thinking disabled in the chat
+  template). Distributional fidelity is measured on 160 separately sampled sequences scored at every eighth
+  position (2,560 positions, single seed). On LFM3-1.7B, stages 1 and 2 were logged on 5,120 positions
+  encompassing those same 2,560 positions; all stage 3, stage 4, and narrow-dense numbers use the identical
+  2,560-position set.</p>
+
+  <div class="tbl-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Property</th>
+        <th>LFM3-1.7B</th>
+        <th>Qwen3.5-0.8B</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>Total parameters (bf16)</td><td>1.73B (24 layers)</td><td>752M (24 layers; 254M tied head)</td></tr>
+      <tr><td>Sequence mixers</td><td>13 short conv, 6 global, 5 sliding</td><td>18 Gated DeltaNet, 6 full attn</td></tr>
+      <tr><td>Hidden / FFN width</td><td>2,048 / 7,680 (3.75×)</td><td>1,024 / 3,584 (3.50×)</td></tr>
+      <tr><td>Routed layers / experts</td><td>22 layers (L2–23) · 16 × 480</td><td>22 layers (L2–23) · 16 × 224</td></tr>
+      <tr><td>Active width per token</td><td>top-4 · 1,920 neurons (25%, 0.94× d)</td><td>top-8 · 1,792 neurons (50%, 1.75× d)</td></tr>
+      <tr><td>Active FFN MACs (all 24L)</td><td>31.3% of dense (narrow: 31.25%)</td><td>54.3% of dense (narrow: 54.2%)</td></tr>
+      <tr><td>Routers in whole-model KL</td><td>Frozen</td><td>Active (oracle BCE, lr 3.33e-4)</td></tr>
+      <tr><td>Training budget</td><td>12.5M tokens (0.5 + 5 + 2 + 5M)</td><td>12.5M tokens (0.5 + 5 + 2 + 5M)</td></tr>
+      <tr><td>Training loop duration</td><td>~85 min (RTX 4090 / RTX 3090)</td><td>~151 min (NVIDIA A40 48 GB)</td></tr>
+      <tr><td>Billed GPU rental</td><td><span>$</span>3.30 (<span>$</span>3.18 GPU + <span>$</span>0.11 disk)</td><td><span>$</span>2.36 (4.0 h × <span>$</span>0.59/h)</td></tr>
+      <tr><td>Throughput benchmark host</td><td>Apple M4 (MPS); narrow/GSM8K on RTX PRO 4500</td><td>NVIDIA A40 48 GB (all evals)</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <p><strong>Multi-step reasoning evaluation.</strong> GSM8K accuracy is measured on the first 100 test
+  problems under pure greedy decoding (<code>repetition_penalty = 1.0</code>, overriding LFM3's 1.1 default),
+  thinking disabled, and a 256-new-token budget. Both relaxed scoring (last numeric value fallback) and strict
+  scoring (<code>####</code> delimiter match) are recorded.</p>
+</section>
+
+<section id="quality">
+  <h2>5 · Quality and reasoning results</h2>
+
+  <figure class="fig" id="fig-quality">
+    <svg viewBox="0 0 720 315" role="img" aria-label="Grouped bars comparing top-1 teacher agreement and GSM8K accuracy across dense, upcycled MoE, and narrow-dense models">
+      <rect x="8" y="4" width="342" height="264" rx="6" fill="rgba(0,0,0,.015)" stroke="var(--fig-border)" stroke-width="0.6"/>
+      <rect x="364" y="4" width="348" height="264" rx="6" fill="rgba(0,0,0,.015)" stroke="var(--fig-border)" stroke-width="0.6"/>
+
+      <g class="node">
+        <text class="svgmono" x="22" y="23" font-size="10.5" font-weight="500" fill="var(--ink)">SAME TOP PREDICTION AS DENSE (%)</text>
+        <text class="svgmono" x="22" y="36" font-size="9">2,560 separately sampled positions · final 7M KL</text>
+        <text class="svgmono" x="378" y="23" font-size="10.5" font-weight="500" fill="var(--ink)">GSM8K ACCURACY · n = 100 (%)</text>
+        <text class="svgmono" x="378" y="36" font-size="9">greedy decoding · thinking off · 256 new tokens</text>
+      </g>
+
+      <!-- LEFT PANEL gridlines (0, 25, 50, 75, 100%) -->
+      <line class="gridline" x1="50" y1="54" x2="338" y2="54"/>
+      <line class="gridline" x1="50" y1="96.5" x2="338" y2="96.5"/>
+      <line class="gridline" x1="50" y1="139" x2="338" y2="139"/>
+      <line class="gridline" x1="50" y1="181.5" x2="338" y2="181.5"/>
+      <line x1="50" y1="224" x2="338" y2="224" stroke="var(--ink)" stroke-width="1.1"/>
+      <line x1="50" y1="48" x2="50" y2="224" stroke="var(--ink)" stroke-width="1.1"/>
+
+      <g class="node">
+        <text class="svgmono" x="44" y="227" font-size="9" text-anchor="end">0</text>
+        <text class="svgmono" x="44" y="184.5" font-size="9" text-anchor="end">25</text>
+        <text class="svgmono" x="44" y="142" font-size="9" text-anchor="end">50</text>
+        <text class="svgmono" x="44" y="99.5" font-size="9" text-anchor="end">75</text>
+        <text class="svgmono" x="44" y="57" font-size="9" text-anchor="end">100</text>
+      </g>
+
+      <!-- LFM3 group: x=70, 104, 138 (w=28) -->
+      <g class="bar"><rect x="70"  y="193.1" width="28" height="30.9" rx="2.5" fill="#9AA5B1"/></g>
+      <g class="bar"><rect x="104" y="113.7" width="28" height="110.3" rx="2.5" fill="var(--blue)"/></g>
+      <g class="bar"><rect x="138" y="113.0" width="28" height="111.0" rx="2.5" fill="var(--teal)"/></g>
+
+      <!-- Qwen3.5 group: x=212, 246, 280 (w=28) -->
+      <g class="bar"><rect x="212" y="152.1" width="28" height="71.9" rx="2.5" fill="#9AA5B1"/></g>
+      <g class="bar"><rect x="246" y="95.0" width="28" height="129.0" rx="2.5" fill="var(--blue)"/></g>
+      <g class="bar"><rect x="280" y="96.5" width="28" height="127.5" rx="2.5" fill="var(--teal)"/></g>
+
+      <!-- Left value labels -->
+      <g class="node">
+        <text class="svgmono" x="84"  y="188.1" font-size="9" text-anchor="middle">18.2</text>
+        <text class="svgmono" x="118" y="108.7" font-size="9" text-anchor="middle" fill="var(--blue)" font-weight="500">64.9</text>
+        <text class="svgmono" x="152" y="108.0" font-size="9" text-anchor="middle" fill="var(--teal)" font-weight="500">65.3</text>
+
+        <text class="svgmono" x="226" y="147.1" font-size="9" text-anchor="middle">42.3</text>
+        <text class="svgmono" x="260" y="90.0" font-size="9" text-anchor="middle" fill="var(--blue)" font-weight="500">75.9</text>
+        <text class="svgmono" x="294" y="91.5" font-size="9" text-anchor="middle" fill="var(--teal)" font-weight="500">75.0</text>
+
+        <text class="svgmono" x="118" y="242" font-size="10" text-anchor="middle" fill="var(--ink)" font-weight="500">LFM3-1.7B</text>
+        <text class="svgmono" x="118" y="255" font-size="8.5" text-anchor="middle">25% active</text>
+        <text class="svgmono" x="260" y="242" font-size="10" text-anchor="middle" fill="var(--ink)" font-weight="500">Qwen3.5-0.8B</text>
+        <text class="svgmono" x="260" y="255" font-size="8.5" text-anchor="middle">50% active</text>
+      </g>
+
+      <!-- RIGHT PANEL gridlines (0..100%) -->
+      <line class="gridline" x1="406" y1="54" x2="698" y2="54"/>
+      <line class="gridline" x1="406" y1="96.5" x2="698" y2="96.5"/>
+      <line class="gridline" x1="406" y1="139" x2="698" y2="139"/>
+      <line class="gridline" x1="406" y1="181.5" x2="698" y2="181.5"/>
+      <line x1="406" y1="224" x2="698" y2="224" stroke="var(--ink)" stroke-width="1.1"/>
+      <line x1="406" y1="48" x2="406" y2="224" stroke="var(--ink)" stroke-width="1.1"/>
+
+      <g class="node">
+        <text class="svgmono" x="400" y="227" font-size="9" text-anchor="end">0</text>
+        <text class="svgmono" x="400" y="184.5" font-size="9" text-anchor="end">25</text>
+        <text class="svgmono" x="400" y="142" font-size="9" text-anchor="end">50</text>
+        <text class="svgmono" x="400" y="99.5" font-size="9" text-anchor="end">75</text>
+        <text class="svgmono" x="400" y="57" font-size="9" text-anchor="end">100</text>
+      </g>
+
+      <!-- LFM3 GSM8K: x=428, 462, 496 -->
+      <g class="bar"><rect x="428" y="98.2" width="28" height="125.8" rx="2.5" fill="var(--ink)"/></g>
+      <g class="bar"><rect x="462" y="220.6"  width="28" height="3.4"  rx="1.5" fill="var(--blue)"/></g>
+      <g class="bar"><rect x="496" y="215.5"  width="28" height="8.5"  rx="2"   fill="var(--teal)"/></g>
+
+      <!-- Qwen3.5 GSM8K: x=572, 606, 640 -->
+      <g class="bar"><rect x="572" y="179.8" width="28" height="44.2" rx="2.5" fill="var(--ink)"/></g>
+      <g class="bar"><rect x="606" y="217.2"  width="28" height="6.8"  rx="1.5" fill="var(--blue)"/></g>
+      <g class="bar"><rect x="640" y="218.9"  width="28" height="5.1"  rx="1.5" fill="var(--teal)"/></g>
+
+      <g class="node">
+        <text class="svgmono" x="442" y="93.2" font-size="9.5" text-anchor="middle" fill="var(--ink)" font-weight="500">74%</text>
+        <text class="svgmono" x="476" y="215.6"  font-size="9.5" text-anchor="middle" fill="var(--blue)" font-weight="500">2%</text>
+        <text class="svgmono" x="510" y="210.5"  font-size="9.5" text-anchor="middle" fill="var(--teal)" font-weight="500">5%</text>
+
+        <text class="svgmono" x="586" y="174.8" font-size="9.5" text-anchor="middle" fill="var(--ink)" font-weight="500">26%</text>
+        <text class="svgmono" x="620" y="212.2"  font-size="9.5" text-anchor="middle" fill="var(--blue)" font-weight="500">4%</text>
+        <text class="svgmono" x="654" y="213.9"  font-size="9.5" text-anchor="middle" fill="var(--teal)" font-weight="500">3%</text>
+
+        <text class="svgmono" x="476" y="242" font-size="10" text-anchor="middle" fill="var(--ink)" font-weight="500">LFM3-1.7B</text>
+        <text class="svgmono" x="476" y="255" font-size="8.5" text-anchor="middle">dense 69% strict</text>
+        <text class="svgmono" x="620" y="242" font-size="10" text-anchor="middle" fill="var(--ink)" font-weight="500">Qwen3.5-0.8B</text>
+        <text class="svgmono" x="620" y="255" font-size="8.5" text-anchor="middle">dense 22% strict</text>
+      </g>
+
+      <!-- Shared legend -->
+      <g class="node" transform="translate(52,298)">
+        <rect x="0" y="-9" width="10" height="10" rx="2" fill="var(--ink)"/>
+        <text class="svgmono" x="15" y="0" font-size="9.5">dense teacher</text>
+        <rect x="130" y="-9" width="10" height="10" rx="2" fill="#9AA5B1"/>
+        <text class="svgmono" x="145" y="0" font-size="9.5">random routing (final weights)</text>
+        <rect x="352" y="-9" width="10" height="10" rx="2" fill="var(--blue)"/>
+        <text class="svgmono" x="367" y="0" font-size="9.5">upcycled MoE</text>
+        <rect x="476" y="-9" width="10" height="10" rx="2" fill="var(--teal)"/>
+        <text class="svgmono" x="491" y="0" font-size="9.5">narrow-dense control</text>
+      </g>
+    </svg>
+    <figcaption><span class="fn">Figure 2</span>Distillation fidelity versus multi-step reasoning. Left: on separately sampled text, unrouted narrow-dense controls match the upcycled MoEs within 1 percentage point on both models, while random routing lags sharply. Right: on 100 GSM8K test items, neither sparse routing nor narrow pruning retains multi-step arithmetic after 12.5M tokens of distillation.</figcaption>
+  </figure>
+
+  <h3>5.1 Stage-by-stage distillation fidelity</h3>
+  <p>Table 2 tracks teacher KL divergence and top-1 token agreement across every pipeline stage. On both
+  architectures, whole-model KL distillation produces the largest jump in fidelity: cutting LFM3-1.7B KL
+  from 1.94 to 0.66 (+27.1 points in top-1 agreement) and Qwen3.5-0.8B KL from 0.625 to 0.287 (+15.8 points).
+  Crucially, once the same whole-model KL budget is applied to the norm-pruned narrow-dense control, the gap
+  between routed MoE and unrouted dense collapses to within sampling noise: 0.66 vs 0.62 KL (64.9% vs 65.3%
+  top-1) on LFM3-1.7B, and 0.287 vs 0.304 KL (75.9% vs 75.0% top-1) on Qwen3.5-0.8B.</p>
+
+  <div class="tbl-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Stage</th>
+        <th class="n">LFM3 MoE KL</th>
+        <th class="n">LFM3 Top-1</th>
+        <th class="n">LFM3 Narrow</th>
+        <th class="n">Qwen MoE KL</th>
+        <th class="n">Qwen Top-1</th>
+        <th class="n">Qwen Narrow</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>Untrained (sliced / narrow)</td><td class="n">6.69<sup>*</sup></td><td class="n">1.7%<sup>*</sup></td><td class="n">5.38 / 9.1%</td><td class="n">2.91<sup>†</sup></td><td class="n">28.8%<sup>†</sup></td><td class="n">3.68 / 21.3%</td></tr>
+      <tr><td>Untrained + greedy oracle</td><td class="n">3.57<sup>*</sup></td><td class="n">17.8%<sup>*</sup></td><td class="n">n/a</td><td class="n">0.941</td><td class="n">55.9%</td><td class="n">n/a</td></tr>
+      <tr><td>1 · Routers trained (500k)</td><td class="n">3.88<sup>*</sup></td><td class="n">15.8%<sup>*</sup></td><td class="n">n/a</td><td class="n">1.205</td><td class="n">50.8%</td><td class="n">n/a</td></tr>
+      <tr><td>2 · Layer-wise 1 − cos (5M)</td><td class="n">1.94</td><td class="n">37.8%</td><td class="n">1.98 / 39.0%</td><td class="n">0.625</td><td class="n">60.1%</td><td class="n">0.913 / 57.9%</td></tr>
+      <tr><td>3 · Whole-model KL (2M)</td><td class="n">0.80</td><td class="n">60.3%</td><td class="n">0.74 / 61.6%</td><td class="n">0.341</td><td class="n">74.6%</td><td class="n">0.365 / 73.9%</td></tr>
+      <tr class="hl"><td><strong>4 · Whole-model KL (7M)</strong></td><td class="n"><strong>0.66</strong></td><td class="n"><strong>64.9%</strong></td><td class="n"><strong>0.62 / 65.3%</strong></td><td class="n"><strong>0.287</strong></td><td class="n"><strong>75.9%</strong></td><td class="n"><strong>0.304 / 75.0%</strong></td></tr>
+      <tr><td>Final weights + random routing</td><td class="n">3.26</td><td class="n">18.2%</td><td class="n">n/a</td><td class="n">1.666</td><td class="n">42.3%</td><td class="n">n/a</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p style="font-size:13.5px; color:var(--muted); margin-top:-10px;">
+    <sup>*</sup>LFM3 stages 0–1 evaluated on 5,120 positions encompassing the 2,560-position set used for all
+    subsequent stages and controls. <sup>†</sup>Qwen3.5 untrained baseline shown for random top-8 selection
+    (untrained linear router scores KL 3.99, 25.0% top-1).
+  </p>
+
+  <figure class="fig" id="fig-distill">
+    <svg viewBox="0 0 720 282" role="img" aria-label="KL divergence across distillation stages and continuous 7M-token whole-model trajectory">
+      <defs>
+        <linearGradient id="kl-area-blue" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="rgba(0,114,178,.16)"/>
+          <stop offset="100%" stop-color="rgba(0,114,178,.01)"/>
+        </linearGradient>
+      </defs>
+
+      <!-- panel containers -->
+      <rect x="8" y="4" width="336" height="244" rx="6" fill="rgba(0,0,0,.015)" stroke="var(--fig-border)" stroke-width="0.6"/>
+      <rect x="358" y="4" width="354" height="244" rx="6" fill="rgba(0,0,0,.015)" stroke="var(--fig-border)" stroke-width="0.6"/>
+
+      <g class="node">
+        <text class="svgmono" x="22" y="23" font-size="10.5" font-weight="500" fill="var(--ink)">EVAL KL · SAME 2,560 POSITIONS</text>
+        <text class="svgmono" x="372" y="23" font-size="10.5" font-weight="500" fill="var(--ink)">WHOLE-MODEL KL TRAJECTORY · LFM3-1.7B</text>
+      </g>
+
+      <!-- LEFT PANEL: gridlines 0, 0.5, 1.0, 1.5, 2.0 -->
+      <line class="gridline" x1="56" y1="60.5" x2="328" y2="60.5"/>
+      <line class="gridline" x1="56" y1="96.9" x2="328" y2="96.9"/>
+      <line class="gridline" x1="56" y1="133.3" x2="328" y2="133.3"/>
+      <line class="gridline" x1="56" y1="169.6" x2="328" y2="169.6"/>
+      <line x1="56" y1="206.0" x2="328" y2="206.0" stroke="var(--ink)" stroke-width="1.1"/>
+      <line x1="56" y1="40" x2="56" y2="206.0" stroke="var(--ink)" stroke-width="1.1"/>
+
+      <g class="node">
+        <text class="svgmono" x="49" y="209.0" font-size="9.5" text-anchor="end">0.0</text>
+        <text class="svgmono" x="49" y="172.6" font-size="9.5" text-anchor="end">0.5</text>
+        <text class="svgmono" x="49" y="136.3" font-size="9.5" text-anchor="end">1.0</text>
+        <text class="svgmono" x="49" y="99.9" font-size="9.5" text-anchor="end">1.5</text>
+        <text class="svgmono" x="49" y="63.5" font-size="9.5" text-anchor="end">2.0</text>
+        <text class="svgmono" x="84" y="224" font-size="9.5" text-anchor="middle">layer 5M</text>
+        <text class="svgmono" x="198" y="224" font-size="9.5" text-anchor="middle">+2M KL</text>
+        <text class="svgmono" x="312" y="224" font-size="9.5" text-anchor="middle">+7M KL</text>
+      </g>
+
+      <!-- Left panel traces -->
+      <polyline class="trace" style="--len:340" points="84.0,64.9 198.0,147.8 312.0,158.0" fill="none" stroke="var(--blue)" stroke-width="2.2"/>
+      <polyline class="trace" style="--len:340" points="84.0,62.0 198.0,152.2 312.0,160.9" fill="none" stroke="var(--blue)" stroke-width="1.8" stroke-dasharray="5 3"/>
+      <polyline class="trace" style="--len:340" points="84.0,160.5 198.0,181.2 312.0,185.1" fill="none" stroke="var(--teal)" stroke-width="2.2"/>
+      <polyline class="trace" style="--len:340" points="84.0,139.6 198.0,179.5 312.0,183.9" fill="none" stroke="var(--teal)" stroke-width="1.8" stroke-dasharray="5 3"/>
+
+      <!-- Left panel dots -->
+      <g class="dot">
+        <circle cx="84" cy="64.9" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="198" cy="147.8" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="312" cy="158.0" r="4" fill="var(--blue)" stroke="#fff" stroke-width="1.2"/>
+
+        <circle cx="84" cy="62.0" r="3.5" fill="#fff" stroke="var(--blue)" stroke-width="1.6"/>
+        <circle cx="198" cy="152.2" r="3.5" fill="#fff" stroke="var(--blue)" stroke-width="1.6"/>
+        <circle cx="312" cy="160.9" r="3.5" fill="#fff" stroke="var(--blue)" stroke-width="1.8"/>
+
+        <circle cx="84" cy="160.5" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="198" cy="181.2" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="312" cy="185.1" r="4" fill="var(--teal)" stroke="#fff" stroke-width="1.2"/>
+
+        <circle cx="84" cy="139.6" r="3.5" fill="#fff" stroke="var(--teal)" stroke-width="1.6"/>
+        <circle cx="198" cy="179.5" r="3.5" fill="#fff" stroke="var(--teal)" stroke-width="1.6"/>
+        <circle cx="312" cy="183.9" r="3.5" fill="#fff" stroke="var(--teal)" stroke-width="1.8"/>
+      </g>
+
+      <!-- Left panel end labels -->
+      <g class="node">
+        <text class="svgmono" x="307" y="148.0" font-size="9" text-anchor="end" fill="var(--blue)" font-weight="500">0.66 / 0.62</text>
+        <text class="svgmono" x="307" y="176.1" font-size="9" text-anchor="end" fill="var(--teal)" font-weight="500">0.29 / 0.30</text>
+        <text class="svgmono" x="92" y="56.9" font-size="9" fill="var(--blue)">LFM3-1.7B</text>
+        <text class="svgmono" x="92" y="132.6" font-size="9" fill="var(--teal)">Qwen3.5-0.8B</text>
+      </g>
+
+      <!-- RIGHT PANEL: Continuous LFM3 whole-model KL log -->
+      <line class="gridline" x1="398" y1="63.8" x2="690" y2="63.8"/>
+      <line class="gridline" x1="398" y1="99.3" x2="690" y2="99.3"/>
+      <line class="gridline" x1="398" y1="134.9" x2="690" y2="134.9"/>
+      <line class="gridline" x1="398" y1="170.4" x2="690" y2="170.4"/>
+      <line x1="398" y1="206.0" x2="690" y2="206.0" stroke="var(--ink)" stroke-width="1.1"/>
+      <line x1="398" y1="40" x2="398" y2="206.0" stroke="var(--ink)" stroke-width="1.1"/>
+
+      <!-- vertical divider at 2M tokens (fresh optimizer stage boundary) -->
+      <line x1="481.4" y1="44" x2="481.4" y2="206.0" stroke="var(--orange)" stroke-width="1" stroke-dasharray="3 3"/>
+      <text class="svgmono" x="486.4" y="56" font-size="8.5" fill="var(--orange)">stage 3→4 (2M)</text>
+
+      <g class="node">
+        <text class="svgmono" x="392" y="209.0" font-size="9.5" text-anchor="end">0.5</text>
+        <text class="svgmono" x="392" y="173.4" font-size="9.5" text-anchor="end">0.7</text>
+        <text class="svgmono" x="392" y="137.9" font-size="9.5" text-anchor="end">0.9</text>
+        <text class="svgmono" x="392" y="102.3" font-size="9.5" text-anchor="end">1.1</text>
+        <text class="svgmono" x="392" y="66.8" font-size="9.5" text-anchor="end">1.3</text>
+        <text class="svgmono" x="398.0" y="224" font-size="9.5" text-anchor="middle">0</text>
+        <text class="svgmono" x="481.4" y="224" font-size="9.5" text-anchor="middle">2M</text>
+        <text class="svgmono" x="564.9" y="224" font-size="9.5" text-anchor="middle">4M</text>
+        <text class="svgmono" x="648.3" y="224" font-size="9.5" text-anchor="middle">6M</text>
+        <text class="svgmono" x="690.0" y="224" font-size="9.5" text-anchor="middle">7M</text>
+      </g>
+
+      <!-- Area & line -->
+      <polygon points="400.1,61.8 404.4,97.4 408.7,107.6 413.0,104.2 417.2,114.2 421.5,116.1 425.8,129.4 430.0,124.8 434.3,134.0 438.6,139.3 442.9,133.2 447.1,134.4 451.4,137.7 455.7,134.0 459.9,146.4 464.2,133.9 468.5,142.6 472.8,147.3 477.0,145.0 481.3,141.3 485.6,143.7 489.8,145.7 494.1,143.5 498.4,143.5 502.7,148.5 506.9,147.7 511.2,146.6 515.5,151.0 519.7,145.0 524.0,150.8 528.3,152.5 532.6,150.6 536.8,147.3 541.1,147.7 545.4,151.2 549.6,152.5 553.9,153.3 558.2,147.5 562.5,152.5 566.7,140.3 571.0,153.0 575.3,145.7 579.5,152.2 583.8,141.7 588.1,149.6 592.4,144.6 596.6,146.1 600.9,146.4 605.2,144.5 609.4,155.4 613.7,153.2 618.0,148.6 622.3,151.4 626.5,151.9 630.8,153.2 635.1,153.5 639.3,153.1 643.6,155.8 647.9,155.6 652.2,162.2 656.4,159.2 660.7,153.2 665.0,154.6 669.2,154.4 673.5,153.4 677.8,159.8 682.1,153.8 686.3,158.3 688.5,161.1 688.5,206.0 400.1,206.0" fill="url(#kl-area-blue)" stroke="none"/>
+      <polyline class="trace" style="--len:560" points="400.1,61.8 404.4,97.4 408.7,107.6 413.0,104.2 417.2,114.2 421.5,116.1 425.8,129.4 430.0,124.8 434.3,134.0 438.6,139.3 442.9,133.2 447.1,134.4 451.4,137.7 455.7,134.0 459.9,146.4 464.2,133.9 468.5,142.6 472.8,147.3 477.0,145.0 481.3,141.3 485.6,143.7 489.8,145.7 494.1,143.5 498.4,143.5 502.7,148.5 506.9,147.7 511.2,146.6 515.5,151.0 519.7,145.0 524.0,150.8 528.3,152.5 532.6,150.6 536.8,147.3 541.1,147.7 545.4,151.2 549.6,152.5 553.9,153.3 558.2,147.5 562.5,152.5 566.7,140.3 571.0,153.0 575.3,145.7 579.5,152.2 583.8,141.7 588.1,149.6 592.4,144.6 596.6,146.1 600.9,146.4 605.2,144.5 609.4,155.4 613.7,153.2 618.0,148.6 622.3,151.4 626.5,151.9 630.8,153.2 635.1,153.5 639.3,153.1 643.6,155.8 647.9,155.6 652.2,162.2 656.4,159.2 660.7,153.2 665.0,154.6 669.2,154.4 673.5,153.4 677.8,159.8 682.1,153.8 686.3,158.3 688.5,161.1" fill="none" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round"/>
+      <!-- Eval KL dots overlaid at 2M (0.80) and 7M (0.66) -->
+      <g class="dot">
+        <circle cx="481.4" cy="152.7" r="4.5" fill="var(--orange)" stroke="#fff" stroke-width="1.4"/>
+        <circle cx="690.0" cy="177.6" r="4.5" fill="var(--orange)" stroke="#fff" stroke-width="1.4"/>
+      </g>
+      <g class="node">
+        <text class="svgmono" x="682.0" y="192.6" font-size="9" text-anchor="end" fill="var(--orange)" font-weight="500">eval 0.66</text>
+        <text class="svgmono" x="688" y="134.7" font-size="9" text-anchor="end" fill="var(--blue)">train KL (0.75 at 7M)</text>
+      </g>
+
+      <!-- Shared legend below panels -->
+      <g class="node" transform="translate(26,268)">
+        <line x1="0" y1="-3" x2="18" y2="-3" stroke="var(--ink)" stroke-width="2.2"/>
+        <text class="svgmono" x="24" y="0" font-size="9.5">upcycled MoE</text>
+        <line x1="126" y1="-3" x2="144" y2="-3" stroke="var(--ink)" stroke-width="1.8" stroke-dasharray="5 3"/>
+        <text class="svgmono" x="150" y="0" font-size="9.5">narrow-dense control</text>
+        <circle cx="308" cy="-3" r="4" fill="var(--orange)"/>
+        <text class="svgmono" x="318" y="0" font-size="9.5">eval KL checkpoint</text>
+        <text class="svgmono" x="458" y="0" font-size="9.5">solid blue: LFM3 · teal: Qwen3.5</text>
+      </g>
+    </svg>
+    <figcaption><span class="fn">Figure 3</span>Distillation progression on the matched 2,560-position evaluation stream (left) and continuous whole-model training KL on LFM3-1.7B across 7M tokens (right). Both architectures exhibit a sharp drop during the first 2M whole-model KL tokens and continue declining through 7M tokens without plateauing.</figcaption>
+  </figure>
+
+  <h3>5.2 Hybrid sub-block routing breakdown</h3>
+  <p>Evaluating the final checkpoints with routing restricted to a single mixer family shows consistent
+  convergence across hybrid sub-blocks. On LFM3-1.7B, routing only the 11 convolution FFNs yields KL 0.61
+  (62.5% top-1) while routing only the 11 attention FFNs yields KL 0.70 (60.4% top-1); both land near 60%.
+  On Qwen3.5-0.8B, routing only the 16 Gated DeltaNet FFNs yields KL 0.288 (75.1% top-1) versus KL 0.234
+  (73.3% top-1) for the 6 full-attention FFNs. Because whole-model KL co-adapts all 22 routed layers
+  together, leaving one subset dense introduces a cross-layer distribution mismatch, so these sub-block
+  numbers should not be ranked against one another.</p>
+
+  <h3>5.3 Multi-step reasoning collapse on GSM8K</h3>
+  <p>Distributional agreement of 65% to 76% on web text does not preserve multi-step arithmetic over
+  hundreds of autoregressive tokens. Table 3 reports GSM8K accuracy on the first 100 test items. On
+  LFM3-1.7B, accuracy falls from 74% dense to 2% (MoE) and 5% (narrow-dense), with nearly every compressed
+  answer hitting the 256-token limit. On Qwen3.5-0.8B, dense accuracy is 26% (75 verbose answers hit the
+  256-token cap), while MoE and narrow-dense fall to 4% and 3%. Measuring 40-character windows that recur
+  three or more times on Qwen3.5-0.8B shows repetition loops rising from 1/100 (dense) to 12/100 (MoE) and
+  52/100 (narrow-dense).</p>
+
+  <div class="tbl-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Model &amp; variant</th>
+        <th class="n">Accuracy</th>
+        <th class="n">Strict (####)</th>
+        <th class="n">Hit 256-tok cap</th>
+        <th class="n">Mean new tok</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>LFM3-1.7B · dense teacher</td><td class="n">74%</td><td class="n">69%</td><td class="n">28</td><td class="n">198.8</td></tr>
+      <tr><td>LFM3-1.7B · upcycled MoE (top-4/16)</td><td class="n">2%</td><td class="n">0%</td><td class="n">99</td><td class="n">255.6</td></tr>
+      <tr><td>LFM3-1.7B · narrow-dense (1,920)</td><td class="n">5%</td><td class="n">0%</td><td class="n">98</td><td class="n">255.5</td></tr>
+      <tr><td>Qwen3.5-0.8B · dense teacher</td><td class="n">26%</td><td class="n">22%</td><td class="n">75</td><td class="n">244.0</td></tr>
+      <tr><td>Qwen3.5-0.8B · upcycled MoE (top-8/16)</td><td class="n">4%</td><td class="n">1%</td><td class="n">99</td><td class="n">255.9</td></tr>
+      <tr><td>Qwen3.5-0.8B · narrow-dense (1,792)</td><td class="n">3%</td><td class="n">0%</td><td class="n">100</td><td class="n">256.0</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="throughput">
+  <h2>6 · Sparse dispatch, memory, and batch-size crossover</h2>
+
+  <p>Training runs all 16 experts and masks inactive slices for differentiability; evaluating serving cost
+  requires real sparse dispatch that skips inactive experts. We implement two PyTorch sparse-dispatch kernels:
+  a <strong>per-expert loop</strong> that gathers tokens routed to each active expert, and a <strong>grouped
+  3-BMM kernel</strong> (evaluated on A40) that batches token-expert matmuls across active experts. Numerical
+  equivalence against masked execution is verified across all 22 routed layers: worst float32 relative error
+  is $5.8\times 10^{-7}$ (loop) and $1.4\times 10^{-6}$ (grouped) on Qwen3.5-0.8B, and
+  $1.0\times 10^{-6}$ on LFM3-1.7B, with whole-model bf16 top-1 agreement of 98.4% and 98.0% due solely to
+  bf16 accumulation order.</p>
+
+  <figure class="fig" id="fig-crossover">
+    <svg viewBox="0 0 720 292" role="img" aria-label="Measured speedup relative to dense versus concurrent requests for Qwen3.5-0.8B on A40 and LFM3-1.7B on Apple M4 MPS">
+      <rect x="8" y="4" width="338" height="248" rx="6" fill="rgba(0,0,0,.015)" stroke="var(--fig-border)" stroke-width="0.6"/>
+      <rect x="360" y="4" width="352" height="248" rx="6" fill="rgba(0,0,0,.015)" stroke="var(--fig-border)" stroke-width="0.6"/>
+
+      <g class="node">
+        <text class="svgmono" x="22" y="22" font-size="10.5" font-weight="500" fill="var(--ink)">QWEN3.5-0.8B · A40 CACHED DECODE</text>
+        <text class="svgmono" x="22" y="35" font-size="9">speedup vs dense (1.0× = parity; MoE never crosses)</text>
+        <text class="svgmono" x="374" y="22" font-size="10.5" font-weight="500" fill="var(--ink)">LFM3-1.7B · M4 MPS 22 ROUTED BLOCKS</text>
+        <text class="svgmono" x="374" y="35" font-size="9">speedup vs dense (MoE crosses between B=64 and B=256)</text>
+      </g>
+
+      <!-- LEFT PANEL gridlines -->
+      <line class="gridline" x1="52" y1="44.0" x2="332" y2="44.0"/>
+      <line class="gridline" x1="52" y1="98.7" x2="332" y2="98.7"/>
+      <line class="gridline" x1="52" y1="153.3" x2="332" y2="153.3"/>
+      <!-- 1.0x parity line -->
+      <line x1="52" y1="71.3" x2="332" y2="71.3" stroke="var(--ink)" stroke-width="1.2" stroke-dasharray="4 3"/>
+      <text class="svgmono" x="330" y="66.3" font-size="8.5" text-anchor="end" fill="var(--ink)">1.0× dense</text>
+
+      <line x1="52" y1="208.0" x2="332" y2="208.0" stroke="var(--ink)" stroke-width="1.1"/>
+      <line x1="52" y1="42" x2="52" y2="208.0" stroke="var(--ink)" stroke-width="1.1"/>
+
+      <g class="node">
+        <text class="svgmono" x="46" y="211.0" font-size="9" text-anchor="end">0.0×</text>
+        <text class="svgmono" x="46" y="156.3" font-size="9" text-anchor="end">0.4×</text>
+        <text class="svgmono" x="46" y="101.7" font-size="9" text-anchor="end">0.8×</text>
+        <text class="svgmono" x="46" y="47.0" font-size="9" text-anchor="end">1.2×</text>
+      </g>
+
+      <!-- Left interactive guide line -->
+      <line id="xover-line-l" x1="318" y1="44" x2="318" y2="208.0" stroke="var(--orange)" stroke-width="1.2" stroke-dasharray="2 2" opacity="0.65"/>
+
+      <!-- Left curves -->
+      <polyline class="trace" style="--len:360" points="68,97.8 118,79.1 168,78.7 218,80.8 268,68.7 318,68.9" fill="none" stroke="var(--teal)" stroke-width="2.3"/>
+      <polyline class="trace" style="--len:360" points="68,131.7 118,130.1 168,119.2 218,116.3 268,108.9 318,84.6" fill="none" stroke="var(--blue)" stroke-width="2.3"/>
+      <polyline class="trace" style="--len:360" points="68,139.5 118,149.1 168,166.2 218,161.9 268,151.4 318,98.8" fill="none" stroke="var(--purple)" stroke-width="1.9" stroke-dasharray="5 3"/>
+
+      <g class="dot">
+        <circle cx="68" cy="97.8" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="118" cy="79.1" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="168" cy="78.7" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="218" cy="80.8" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="268" cy="68.7" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="318" cy="68.9" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="68" cy="131.7" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="118" cy="130.1" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="168" cy="119.2" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="218" cy="116.3" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="268" cy="108.9" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="318" cy="84.6" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="68" cy="139.5" r="3.5" fill="#fff" stroke="var(--purple)" stroke-width="2"/>
+        <circle cx="118" cy="149.1" r="3.5" fill="#fff" stroke="var(--purple)" stroke-width="2"/>
+        <circle cx="168" cy="166.2" r="3.5" fill="#fff" stroke="var(--purple)" stroke-width="2"/>
+        <circle cx="218" cy="161.9" r="3.5" fill="#fff" stroke="var(--purple)" stroke-width="2"/>
+        <circle cx="268" cy="151.4" r="3.5" fill="#fff" stroke="var(--purple)" stroke-width="2"/>
+        <circle cx="318" cy="98.8" r="3.5" fill="#fff" stroke="var(--purple)" stroke-width="2"/>
+      </g>
+
+      <!-- Left interactive marker ring -->
+      <circle id="xover-mark-l" cx="318" cy="84.6" r="9" fill="none" stroke="var(--orange)" stroke-width="2.2"/>
+
+      <!-- Left x ticks -->
+      <g class="node">
+        <text class="svgmono" x="68" y="224" font-size="9" text-anchor="middle">1</text><text class="svgmono" x="118" y="224" font-size="9" text-anchor="middle">4</text><text class="svgmono" x="168" y="224" font-size="9" text-anchor="middle">16</text><text class="svgmono" x="218" y="224" font-size="9" text-anchor="middle">64</text><text class="svgmono" x="268" y="224" font-size="9" text-anchor="middle">256</text><text class="svgmono" x="318" y="224" font-size="9" text-anchor="middle">1024</text>
+        <text class="svgmono" x="193" y="242" font-size="9.5" text-anchor="middle">concurrent requests (B)</text>
+      </g>
+
+      <!-- RIGHT PANEL gridlines -->
+      <line class="gridline" x1="404" y1="62.2" x2="692" y2="62.2"/>
+      <line class="gridline" x1="404" y1="98.7" x2="692" y2="98.7"/>
+      <line class="gridline" x1="404" y1="135.1" x2="692" y2="135.1"/>
+      <!-- 1.0x parity line -->
+      <line x1="404" y1="171.6" x2="692" y2="171.6" stroke="var(--ink)" stroke-width="1.2" stroke-dasharray="4 3"/>
+      <text class="svgmono" x="690" y="166.6" font-size="8.5" text-anchor="end" fill="var(--ink)">1.0× dense</text>
+
+      <!-- Crossover shading between B=64 (x=572) and B=256 (x=622) -->
+      <rect x="572" y="44" width="50" height="164" fill="rgba(0,114,178,.06)"/>
+      <text class="svgmono" x="597" y="122" font-size="8.5" text-anchor="middle" fill="var(--blue)">crossover</text>
+
+      <line x1="404" y1="208.0" x2="692" y2="208.0" stroke="var(--ink)" stroke-width="1.1"/>
+      <line x1="404" y1="42" x2="404" y2="208.0" stroke="var(--ink)" stroke-width="1.1"/>
+
+      <g class="node">
+        <text class="svgmono" x="398" y="211.0" font-size="9" text-anchor="end">0×</text>
+        <text class="svgmono" x="398" y="174.6" font-size="9" text-anchor="end">1×</text>
+        <text class="svgmono" x="398" y="138.1" font-size="9" text-anchor="end">2×</text>
+        <text class="svgmono" x="398" y="101.7" font-size="9" text-anchor="end">3×</text>
+        <text class="svgmono" x="398" y="65.2" font-size="9" text-anchor="end">4×</text>
+      </g>
+
+      <!-- Right interactive guide line -->
+      <line id="xover-line-r" x1="672" y1="44" x2="672" y2="208.0" stroke="var(--orange)" stroke-width="1.2" stroke-dasharray="2 2" opacity="0.65"/>
+
+      <!-- Right curves -->
+      <polyline class="trace" style="--len:360" points="422,77.0 472,92.2 522,68.6 572,61.5 622,66.0 672,50.5" fill="none" stroke="var(--teal)" stroke-width="2.3"/>
+      <polyline class="trace" style="--len:360" points="422,183.3 472,194.8 522,188.0 572,181.5 622,146.2 672,139.2" fill="none" stroke="var(--blue)" stroke-width="2.3"/>
+
+      <g class="dot">
+        <circle cx="422" cy="77.0" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="472" cy="92.2" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="522" cy="68.6" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="572" cy="61.5" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="622" cy="66.0" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="672" cy="50.5" r="4" fill="#fff" stroke="var(--teal)" stroke-width="2"/>
+        <circle cx="422" cy="183.3" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="472" cy="194.8" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="522" cy="188.0" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="572" cy="181.5" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="622" cy="146.2" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+        <circle cx="672" cy="139.2" r="4" fill="#fff" stroke="var(--blue)" stroke-width="2"/>
+      </g>
+
+      <!-- Right interactive marker ring -->
+      <circle id="xover-mark-r" cx="672" cy="139.2" r="9" fill="none" stroke="var(--orange)" stroke-width="2.2"/>
+
+      <!-- Right x ticks -->
+      <g class="node">
+        <text class="svgmono" x="422" y="224" font-size="9" text-anchor="middle">1</text><text class="svgmono" x="472" y="224" font-size="9" text-anchor="middle">4</text><text class="svgmono" x="522" y="224" font-size="9" text-anchor="middle">16</text><text class="svgmono" x="572" y="224" font-size="9" text-anchor="middle">64</text><text class="svgmono" x="622" y="224" font-size="9" text-anchor="middle">256</text><text class="svgmono" x="672" y="224" font-size="9" text-anchor="middle">1024</text>
+        <text class="svgmono" x="547" y="242" font-size="9.5" text-anchor="middle">concurrent requests (B)</text>
+      </g>
+
+      <!-- Shared legend -->
+      <g class="node" transform="translate(46,278)">
+        <line x1="0" y1="-3" x2="18" y2="-3" stroke="var(--teal)" stroke-width="2.3"/>
+        <text class="svgmono" x="24" y="0" font-size="9.5">narrow-dense control</text>
+        <line x1="172" y1="-3" x2="190" y2="-3" stroke="var(--blue)" stroke-width="2.3"/>
+        <text class="svgmono" x="196" y="0" font-size="9.5">MoE (grouped / real-skip)</text>
+        <line x1="372" y1="-3" x2="390" y2="-3" stroke="var(--purple)" stroke-width="1.9" stroke-dasharray="5 3"/>
+        <text class="svgmono" x="396" y="0" font-size="9.5">MoE per-expert loop (A40)</text>
+        <circle cx="574" cy="-3" r="4.5" fill="none" stroke="var(--orange)" stroke-width="2"/>
+        <text class="svgmono" x="584" y="0" font-size="9.5">selected B</text>
+      </g>
+    </svg>
+    <div class="controls">
+      <label for="batch-slider">B (requests)</label>
+      <input id="batch-slider" type="range" min="0" max="5" step="1" value="5">
+      <span class="readout" id="batch-out"></span>
+    </div>
+    <figcaption><span class="fn">Figure 4</span>Measured throughput speedup relative to dense across concurrent request loads ($B = 1$ to $1{,}024$, median of 3 runs). Left: Qwen3.5-0.8B full cached decode on NVIDIA A40 (prefill 64, 32 decode steps); neither MoE kernel crosses $1.0\times$, while narrow-dense crosses at $B = 256$. Right: LFM3-1.7B isolated 22 routed FFN blocks on Apple M4 MPS; 25%-active MoE crosses $1.0\times$ between $B = 64$ and $B = 256$, while narrow-dense stays above $3\times$ everywhere. Drag the slider to inspect exact per-load measurements.</figcaption>
+  </figure>
+
+  <h3>6.1 Load sweep on NVIDIA A40 (Qwen3.5-0.8B)</h3>
+  <p>Table 4 reports median throughput and serving cost (at <span>$</span>0.59/h) across $B = 1$ to
+  $1{,}024$ concurrent requests on a single A40 48 GB. Even though real skipping reduces Qwen3.5-0.8B FFN MACs
+  to 54.3% (84.0% of whole-model MACs including the 254M-parameter tied LM head; 75.8% excluding the head),
+  <strong>no crossover is reached for either MoE kernel up to 1,024 requests</strong>. In isolated routed
+  blocks at $B = 1{,}024$, every expert receives 512 tokens (100% occupancy), yet grouped MoE runs at only
+  0.26× dense while narrow-dense, performing the exact same multiply-adds, runs at 1.98× dense. The gap is
+  purely routing, top-$k$, scatter, and gather overhead on small 11M-MAC blocks. In full cached decode,
+  attention and LM-head latency dilute FFN dispatch overhead, allowing grouped MoE to climb from 0.56× at
+  $B = 1$ to 0.90× at $B = 1{,}024$.</p>
+
+  <div class="tbl-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th class="n">B</th>
+        <th class="n">Dense dec.</th>
+        <th class="n">MoE grp dec.</th>
+        <th class="n">Narrow dec.</th>
+        <th class="n">MoE / Dense</th>
+        <th class="n">Narrow / Dense</th>
+        <th class="n">MoE blk / Dense</th>
+        <th class="n">Occupancy</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td class="n">1</td><td class="n">39 tok/s</td><td class="n">22 tok/s</td><td class="n">31 tok/s</td><td class="n">0.56×</td><td class="n">0.81×</td><td class="n">0.14×</td><td class="n">50.0% (1.0/e)</td></tr>
+      <tr><td class="n">4</td><td class="n">144 tok/s</td><td class="n">82 tok/s</td><td class="n">136 tok/s</td><td class="n">0.57×</td><td class="n">0.94×</td><td class="n">0.16×</td><td class="n">76.7% (2.7/e)</td></tr>
+      <tr><td class="n">16</td><td class="n">587 tok/s</td><td class="n">382 tok/s</td><td class="n">556 tok/s</td><td class="n">0.65×</td><td class="n">0.95×</td><td class="n">0.14×</td><td class="n">92.9% (8.7/e)</td></tr>
+      <tr><td class="n">64</td><td class="n">2,363 tok/s</td><td class="n">1,586 tok/s</td><td class="n">2,201 tok/s</td><td class="n">0.67×</td><td class="n">0.93×</td><td class="n">0.15×</td><td class="n">98.3% (32.6/e)</td></tr>
+      <tr class="hl"><td class="n"><strong>256</strong></td><td class="n">5,218 tok/s</td><td class="n">3,785 tok/s</td><td class="n"><strong>5,318 tok/s</strong></td><td class="n">0.73×</td><td class="n"><strong>1.02×</strong></td><td class="n">0.17×</td><td class="n">100% (128/e)</td></tr>
+      <tr class="hl"><td class="n"><strong>1,024</strong></td><td class="n">5,561 tok/s</td><td class="n">5,022 tok/s</td><td class="n"><strong>5,663 tok/s</strong></td><td class="n">0.90×</td><td class="n"><strong>1.02×</strong></td><td class="n">0.26×</td><td class="n">100% (512/e)</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>6.2 Wider FFNs and memory footprint</h3>
+  <p>LFM3-1.7B has 4.3× larger per-layer FFN matrices (47.2M MACs vs 11.0M) and activates half as many
+  experts (25% vs 50%). On Apple M4 MPS, this stronger arithmetic reduction produces a clear block-level
+  crossover between $B = 64$ (0.73× dense) and $B = 256$ (1.70× dense), reaching 1.89× dense at $B = 1{,}024$
+  (a 60× batching gain from $B = 1$, compared to 22× for dense). In whole-model 128-token forward passes on
+  M4 MPS, LFM3-1.7B MoE reaches 1.53× dense at $B = 1$ and 1.50× at $B = 8$, while cached decode reaches
+  1.05× dense at $B = 64$ (from 0.65× at $B = 1$).</p>
+
+  <p>Memory footprint reveals a structural asymmetry that holds on every hardware target (Table 5). Because an
+  upcycled MoE retains all 16 experts in memory, peak VRAM or unified memory matches the full dense model
+  within a few megabytes. The narrow-dense control discards unused neurons permanently, saving 231 to 375 MB
+  on Qwen3.5-0.8B (A40) and 1.5 GB on LFM3-1.7B (M4 MPS) while outperforming the MoE at every batch size.</p>
+
+  <div class="tbl-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Model · host · forward pass (seq 128)</th>
+        <th class="n">Dense</th>
+        <th class="n">MoE (best skip)</th>
+        <th class="n">Narrow-dense</th>
+        <th class="n">Peak memory (D / M / N)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>Qwen3.5-0.8B · A40 · B = 1</td><td class="n">3,232 tok/s</td><td class="n">2,476 (0.77×)</td><td class="n"><strong>3,307 (1.02×)</strong></td><td class="n">1,454 / 1,459 / <strong>1,223 MB</strong></td></tr>
+      <tr><td>Qwen3.5-0.8B · A40 · B = 8</td><td class="n">20,224 tok/s</td><td class="n">16,780 (0.83×)</td><td class="n"><strong>22,636 (1.12×)</strong></td><td class="n">1,515 / 1,545 / <strong>1,285 MB</strong></td></tr>
+      <tr><td>Qwen3.5-0.8B · A40 · B = 32</td><td class="n">28,777 tok/s</td><td class="n">24,077 (0.84×)</td><td class="n"><strong>31,527 (1.10×)</strong></td><td class="n">1,864 / 1,721 / <strong>1,489 MB</strong></td></tr>
+      <tr><td>LFM3-1.7B · M4 MPS · B = 1</td><td class="n">260 tok/s</td><td class="n">398 (1.53×)</td><td class="n"><strong>602 (2.31×)</strong></td><td class="n">3,391 / 3,395 / <strong>1,887 MB</strong></td></tr>
+      <tr><td>LFM3-1.7B · M4 MPS · B = 8</td><td class="n">300 tok/s</td><td class="n">451 (1.50×)</td><td class="n"><strong>607 (2.02×)</strong></td><td class="n">4,415 / 4,441 / <strong>2,943 MB</strong></td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="routing">
+  <h2>7 · Routing dynamics and emergent shared experts</h2>
+
+  <figure class="fig" id="fig-routing">
+    <svg viewBox="0 0 720 385" role="img" aria-label="Side-by-side 22 by 16 expert utilization heatmaps for LFM3-1.7B and Qwen3.5-0.8B across 20,480 evaluation positions">
+      <g class="node">
+        <text class="svgmono" x="56" y="18" font-size="10.5" font-weight="500" fill="var(--ink)">LFM3-1.7B · TOP-4/16 · FROZEN ROUTERS</text>
+        <text class="svgmono" x="56" y="33" font-size="9">22/352 zero-pick · 14 unchanged (20,480 pos)</text>
+        <text class="svgmono" x="408" y="18" font-size="10.5" font-weight="500" fill="var(--ink)">QWEN3.5-0.8B · TOP-8/16 · ACTIVE ROUTERS</text>
+        <text class="svgmono" x="408" y="33" font-size="9">0/352 zero-pick · 63 ≥ 99% (15 at 100%)</text>
+      </g>
+      <g class="node">
+        <text class="svgmono" x="63.5" y="48" font-size="8.5" text-anchor="middle">e0</text>
+        <text class="svgmono" x="415.5" y="48" font-size="8.5" text-anchor="middle">e0</text>
+        <text class="svgmono" x="114.5" y="48" font-size="8.5" text-anchor="middle">e3</text>
+        <text class="svgmono" x="466.5" y="48" font-size="8.5" text-anchor="middle">e3</text>
+        <text class="svgmono" x="165.5" y="48" font-size="8.5" text-anchor="middle">e6</text>
+        <text class="svgmono" x="517.5" y="48" font-size="8.5" text-anchor="middle">e6</text>
+        <text class="svgmono" x="216.5" y="48" font-size="8.5" text-anchor="middle">e9</text>
+        <text class="svgmono" x="568.5" y="48" font-size="8.5" text-anchor="middle">e9</text>
+        <text class="svgmono" x="267.5" y="48" font-size="8.5" text-anchor="middle">e12</text>
+        <text class="svgmono" x="619.5" y="48" font-size="8.5" text-anchor="middle">e12</text>
+        <text class="svgmono" x="318.5" y="48" font-size="8.5" text-anchor="middle">e15</text>
+        <text class="svgmono" x="670.5" y="48" font-size="8.5" text-anchor="middle">e15</text>
+      </g>
+      <text class="svgmono" x="42" y="62.2" font-size="8.5" text-anchor="end">L2</text>
+      <text class="svgmono" x="394" y="62.2" font-size="8.5" text-anchor="end">L2</text>
+      <circle cx="49" cy="59.0" r="2.3" fill="var(--orange)"/>
+      <circle cx="401" cy="59.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.68)"/>
+      <rect class="cell" x="73" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="90" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.77)"/>
+      <rect class="cell" x="107" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="124" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.28)"/>
+      <rect class="cell" x="141" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.22)"/>
+      <rect class="cell" x="158" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="175" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="192" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.60)"/>
+      <rect class="cell" x="209" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="226" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.25)"/>
+      <rect class="cell" x="243" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.27)"/>
+      <rect class="cell" x="260" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.81)"/>
+      <rect class="cell" x="277" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.48)"/>
+      <rect class="cell" x="294" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="311" y="54" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="408" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.90)"/>
+      <rect class="cell" x="425" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.89)"/>
+      <rect class="cell" x="442" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.89)"/>
+      <rect class="cell" x="459" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.88)"/>
+      <rect class="cell" x="476" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.66)"/>
+      <rect class="cell" x="493" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.88)"/>
+      <rect class="cell" x="510" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.61)"/>
+      <rect class="cell" x="527" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.26)"/>
+      <rect class="cell" x="544" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.44)"/>
+      <rect class="cell" x="561" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.31)"/>
+      <rect class="cell" x="578" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.31)"/>
+      <rect class="cell" x="595" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.32)"/>
+      <rect class="cell" x="612" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.32)"/>
+      <rect class="cell" x="629" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.33)"/>
+      <rect class="cell" x="646" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.28)"/>
+      <rect class="cell" x="663" y="54" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.27)"/>
+      <circle cx="49" cy="71.0" r="2.3" fill="#9AA5B1"/>
+      <circle cx="401" cy="71.0" r="2.3" fill="var(--orange)"/>
+      <rect class="cell" x="56" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.53)"/>
+      <rect class="cell" x="73" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="90" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.85)"/>
+      <rect class="cell" x="107" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="124" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.16)"/>
+      <rect class="cell" x="141" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.15)"/>
+      <rect class="cell" x="158" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.16)"/>
+      <rect class="cell" x="175" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.68)"/>
+      <rect class="cell" x="192" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="209" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="226" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="243" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.60)"/>
+      <rect class="cell" x="260" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.32)"/>
+      <rect class="cell" x="277" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="294" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.52)"/>
+      <rect class="cell" x="311" y="66" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.48)"/>
+      <rect class="cell" x="408" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.92)"/>
+      <rect class="cell" x="425" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="442" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="459" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.93)"/>
+      <rect class="cell" x="476" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="493" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.40)"/>
+      <rect class="cell" x="510" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="527" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.35)"/>
+      <rect class="cell" x="544" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.29)"/>
+      <rect class="cell" x="561" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.27)"/>
+      <rect class="cell" x="578" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <rect class="cell" x="595" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <rect class="cell" x="612" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.23)"/>
+      <rect class="cell" x="629" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.29)"/>
+      <rect class="cell" x="646" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.29)"/>
+      <rect class="cell" x="663" y="66" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.26)"/>
+      <text class="svgmono" x="42" y="86.2" font-size="8.5" text-anchor="end">L4</text>
+      <text class="svgmono" x="394" y="86.2" font-size="8.5" text-anchor="end">L4</text>
+      <circle cx="49" cy="83.0" r="2.3" fill="var(--purple)"/>
+      <circle cx="401" cy="83.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.11)"/>
+      <rect class="cell" x="73" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.71)"/>
+      <rect class="cell" x="90" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.43)"/>
+      <rect class="cell" x="107" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.55)"/>
+      <rect class="cell" x="124" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="141" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="158" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.29)"/>
+      <rect class="cell" x="175" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="192" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.86)"/>
+      <rect class="cell" x="209" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="226" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.67)"/>
+      <rect class="cell" x="243" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.38)"/>
+      <rect class="cell" x="260" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.28)"/>
+      <rect class="cell" x="277" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="294" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.16)"/>
+      <rect class="cell" x="311" y="78" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="408" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="425" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="442" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="459" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="476" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="493" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.53)"/>
+      <rect class="cell" x="510" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.91)"/>
+      <rect class="cell" x="527" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.21)"/>
+      <rect class="cell" x="544" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.48)"/>
+      <rect class="cell" x="561" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.22)"/>
+      <rect class="cell" x="578" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.21)"/>
+      <rect class="cell" x="595" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <rect class="cell" x="612" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <rect class="cell" x="629" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.22)"/>
+      <rect class="cell" x="646" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.26)"/>
+      <rect class="cell" x="663" y="78" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <circle cx="49" cy="95.0" r="2.3" fill="#9AA5B1"/>
+      <circle cx="401" cy="95.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="73" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="90" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.41)"/>
+      <rect class="cell" x="107" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.83)"/>
+      <rect class="cell" x="124" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="141" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="158" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="175" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.67)"/>
+      <rect class="cell" x="192" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="209" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="226" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.25)"/>
+      <rect class="cell" x="243" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="260" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="277" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="294" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.93)"/>
+      <rect class="cell" x="311" y="90" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.88)"/>
+      <rect class="cell" x="408" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.53)"/>
+      <rect class="cell" x="425" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="442" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="459" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="476" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="493" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="510" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.92)"/>
+      <rect class="cell" x="527" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.39)"/>
+      <rect class="cell" x="544" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.27)"/>
+      <rect class="cell" x="561" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.19)"/>
+      <rect class="cell" x="578" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.21)"/>
+      <rect class="cell" x="595" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.22)"/>
+      <rect class="cell" x="612" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <rect class="cell" x="629" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.22)"/>
+      <rect class="cell" x="646" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <rect class="cell" x="663" y="90" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.30)"/>
+      <text class="svgmono" x="42" y="110.2" font-size="8.5" text-anchor="end">L6</text>
+      <text class="svgmono" x="394" y="110.2" font-size="8.5" text-anchor="end">L6</text>
+      <circle cx="49" cy="107.0" r="2.3" fill="var(--orange)"/>
+      <circle cx="401" cy="107.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.88)"/>
+      <rect class="cell" x="73" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="90" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="107" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.19)"/>
+      <rect class="cell" x="124" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.87)"/>
+      <rect class="cell" x="141" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="158" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="175" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="192" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.39)"/>
+      <rect class="cell" x="209" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="226" y="102" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="243" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.11)"/>
+      <rect class="cell" x="260" y="102" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="277" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.31)"/>
+      <rect class="cell" x="294" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.65)"/>
+      <rect class="cell" x="311" y="102" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.77)"/>
+      <rect class="cell" x="408" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.92)"/>
+      <rect class="cell" x="425" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="442" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="459" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="476" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.93)"/>
+      <rect class="cell" x="493" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.39)"/>
+      <rect class="cell" x="510" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.93)"/>
+      <rect class="cell" x="527" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.28)"/>
+      <rect class="cell" x="544" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.36)"/>
+      <rect class="cell" x="561" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.34)"/>
+      <rect class="cell" x="578" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.26)"/>
+      <rect class="cell" x="595" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.21)"/>
+      <rect class="cell" x="612" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.22)"/>
+      <rect class="cell" x="629" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.27)"/>
+      <rect class="cell" x="646" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.27)"/>
+      <rect class="cell" x="663" y="102" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.27)"/>
+      <circle cx="49" cy="119.0" r="2.3" fill="#9AA5B1"/>
+      <circle cx="401" cy="119.0" r="2.3" fill="var(--orange)"/>
+      <rect class="cell" x="56" y="114" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="73" y="114" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="90" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="107" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.93)"/>
+      <rect class="cell" x="124" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.91)"/>
+      <rect class="cell" x="141" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="158" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.76)"/>
+      <rect class="cell" x="175" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.28)"/>
+      <rect class="cell" x="192" y="114" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="209" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.78)"/>
+      <rect class="cell" x="226" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="243" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.29)"/>
+      <rect class="cell" x="260" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="277" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="294" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="311" y="114" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="408" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="425" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="442" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="459" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="476" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.93)"/>
+      <rect class="cell" x="493" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.86)"/>
+      <rect class="cell" x="510" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.35)"/>
+      <rect class="cell" x="527" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <rect class="cell" x="544" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.40)"/>
+      <rect class="cell" x="561" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <rect class="cell" x="578" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <rect class="cell" x="595" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.35)"/>
+      <rect class="cell" x="612" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.27)"/>
+      <rect class="cell" x="629" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <rect class="cell" x="646" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.32)"/>
+      <rect class="cell" x="663" y="114" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.28)"/>
+      <text class="svgmono" x="42" y="134.2" font-size="8.5" text-anchor="end">L8</text>
+      <text class="svgmono" x="394" y="134.2" font-size="8.5" text-anchor="end">L8</text>
+      <circle cx="49" cy="131.0" r="2.3" fill="var(--purple)"/>
+      <circle cx="401" cy="131.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.22)"/>
+      <rect class="cell" x="73" y="126" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="90" y="126" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="107" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.13)"/>
+      <rect class="cell" x="124" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="141" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="158" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="175" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.92)"/>
+      <rect class="cell" x="192" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="209" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="226" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.30)"/>
+      <rect class="cell" x="243" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="260" y="126" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="277" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.92)"/>
+      <rect class="cell" x="294" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.77)"/>
+      <rect class="cell" x="311" y="126" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.81)"/>
+      <rect class="cell" x="408" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="425" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="442" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="459" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="476" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="493" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.55)"/>
+      <rect class="cell" x="510" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.88)"/>
+      <rect class="cell" x="527" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.48)"/>
+      <rect class="cell" x="544" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.22)"/>
+      <rect class="cell" x="561" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.17)"/>
+      <rect class="cell" x="578" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.20)"/>
+      <rect class="cell" x="595" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <rect class="cell" x="612" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.19)"/>
+      <rect class="cell" x="629" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.38)"/>
+      <rect class="cell" x="646" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.23)"/>
+      <rect class="cell" x="663" y="126" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.19)"/>
+      <circle cx="49" cy="143.0" r="2.3" fill="#9AA5B1"/>
+      <circle cx="401" cy="143.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="138" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.66)"/>
+      <rect class="cell" x="73" y="138" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.45)"/>
+      <rect class="cell" x="90" y="138" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="107" y="138" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="124" y="138" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.11)"/>
+      <rect class="cell" x="141" y="138" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="158" y="138" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.45)"/>
+      <rect class="cell" x="175" y="138" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="192" y="138" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.94)"/>
+      <rect class="cell" x="209" y="138" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.61)"/>
+      <rect class="cell" x="226" y="138" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="243" y="138" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="260" y="138" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="277" y="138" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.91)"/>
+      <rect class="cell" x="294" y="138" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="311" y="138" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="408" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="425" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="442" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="459" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="476" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.93)"/>
+      <rect class="cell" x="493" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.60)"/>
+      <rect class="cell" x="510" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.86)"/>
+      <rect class="cell" x="527" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.50)"/>
+      <rect class="cell" x="544" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.21)"/>
+      <rect class="cell" x="561" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <rect class="cell" x="578" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.18)"/>
+      <rect class="cell" x="595" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.26)"/>
+      <rect class="cell" x="612" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.19)"/>
+      <rect class="cell" x="629" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <rect class="cell" x="646" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.20)"/>
+      <rect class="cell" x="663" y="138" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.28)"/>
+      <text class="svgmono" x="42" y="158.2" font-size="8.5" text-anchor="end">L10</text>
+      <text class="svgmono" x="394" y="158.2" font-size="8.5" text-anchor="end">L10</text>
+      <circle cx="49" cy="155.0" r="2.3" fill="var(--orange)"/>
+      <circle cx="401" cy="155.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.21)"/>
+      <rect class="cell" x="73" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.60)"/>
+      <rect class="cell" x="90" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.50)"/>
+      <rect class="cell" x="107" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="124" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.54)"/>
+      <rect class="cell" x="141" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="158" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="175" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.50)"/>
+      <rect class="cell" x="192" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.52)"/>
+      <rect class="cell" x="209" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.76)"/>
+      <rect class="cell" x="226" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.27)"/>
+      <rect class="cell" x="243" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.53)"/>
+      <rect class="cell" x="260" y="150" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="277" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="294" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="311" y="150" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="408" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="425" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="442" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="459" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="476" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.90)"/>
+      <rect class="cell" x="493" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.81)"/>
+      <rect class="cell" x="510" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.61)"/>
+      <rect class="cell" x="527" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.47)"/>
+      <rect class="cell" x="544" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.27)"/>
+      <rect class="cell" x="561" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.18)"/>
+      <rect class="cell" x="578" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.21)"/>
+      <rect class="cell" x="595" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <rect class="cell" x="612" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.15)"/>
+      <rect class="cell" x="629" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.27)"/>
+      <rect class="cell" x="646" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.18)"/>
+      <rect class="cell" x="663" y="150" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.41)"/>
+      <circle cx="49" cy="167.0" r="2.3" fill="#9AA5B1"/>
+      <circle cx="401" cy="167.0" r="2.3" fill="var(--orange)"/>
+      <rect class="cell" x="56" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.39)"/>
+      <rect class="cell" x="73" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="90" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.46)"/>
+      <rect class="cell" x="107" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.82)"/>
+      <rect class="cell" x="124" y="162" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="141" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="158" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.27)"/>
+      <rect class="cell" x="175" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="192" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="209" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.56)"/>
+      <rect class="cell" x="226" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="243" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.73)"/>
+      <rect class="cell" x="260" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.93)"/>
+      <rect class="cell" x="277" y="162" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="294" y="162" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="311" y="162" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="408" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="425" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="442" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="459" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="476" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="493" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.87)"/>
+      <rect class="cell" x="510" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.66)"/>
+      <rect class="cell" x="527" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.72)"/>
+      <rect class="cell" x="544" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.19)"/>
+      <rect class="cell" x="561" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.17)"/>
+      <rect class="cell" x="578" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.17)"/>
+      <rect class="cell" x="595" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.16)"/>
+      <rect class="cell" x="612" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.09)"/>
+      <rect class="cell" x="629" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.21)"/>
+      <rect class="cell" x="646" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.18)"/>
+      <rect class="cell" x="663" y="162" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.26)"/>
+      <text class="svgmono" x="42" y="182.2" font-size="8.5" text-anchor="end">L12</text>
+      <text class="svgmono" x="394" y="182.2" font-size="8.5" text-anchor="end">L12</text>
+      <circle cx="49" cy="179.0" r="2.3" fill="var(--purple)"/>
+      <circle cx="401" cy="179.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.47)"/>
+      <rect class="cell" x="73" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.30)"/>
+      <rect class="cell" x="90" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="107" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="124" y="174" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="141" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="158" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="175" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.62)"/>
+      <rect class="cell" x="192" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.50)"/>
+      <rect class="cell" x="209" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.71)"/>
+      <rect class="cell" x="226" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="243" y="174" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="260" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.23)"/>
+      <rect class="cell" x="277" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.56)"/>
+      <rect class="cell" x="294" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.88)"/>
+      <rect class="cell" x="311" y="174" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="408" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="425" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.63)"/>
+      <rect class="cell" x="442" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="459" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="476" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="493" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.88)"/>
+      <rect class="cell" x="510" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.92)"/>
+      <rect class="cell" x="527" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.49)"/>
+      <rect class="cell" x="544" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <rect class="cell" x="561" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.22)"/>
+      <rect class="cell" x="578" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.30)"/>
+      <rect class="cell" x="595" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.19)"/>
+      <rect class="cell" x="612" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.16)"/>
+      <rect class="cell" x="629" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.32)"/>
+      <rect class="cell" x="646" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.20)"/>
+      <rect class="cell" x="663" y="174" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.12)"/>
+      <circle cx="49" cy="191.0" r="2.3" fill="#9AA5B1"/>
+      <circle cx="401" cy="191.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.91)"/>
+      <rect class="cell" x="73" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="90" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.16)"/>
+      <rect class="cell" x="107" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.13)"/>
+      <rect class="cell" x="124" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="141" y="186" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="158" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="175" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="192" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.21)"/>
+      <rect class="cell" x="209" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="226" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.64)"/>
+      <rect class="cell" x="243" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.72)"/>
+      <rect class="cell" x="260" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.91)"/>
+      <rect class="cell" x="277" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.43)"/>
+      <rect class="cell" x="294" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="311" y="186" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.18)"/>
+      <rect class="cell" x="408" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="425" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.91)"/>
+      <rect class="cell" x="442" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.32)"/>
+      <rect class="cell" x="459" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.37)"/>
+      <rect class="cell" x="476" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.72)"/>
+      <rect class="cell" x="493" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.33)"/>
+      <rect class="cell" x="510" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.34)"/>
+      <rect class="cell" x="527" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.29)"/>
+      <rect class="cell" x="544" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.46)"/>
+      <rect class="cell" x="561" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.70)"/>
+      <rect class="cell" x="578" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.61)"/>
+      <rect class="cell" x="595" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.41)"/>
+      <rect class="cell" x="612" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.35)"/>
+      <rect class="cell" x="629" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.78)"/>
+      <rect class="cell" x="646" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.80)"/>
+      <rect class="cell" x="663" y="186" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.29)"/>
+      <text class="svgmono" x="42" y="206.2" font-size="8.5" text-anchor="end">L14</text>
+      <text class="svgmono" x="394" y="206.2" font-size="8.5" text-anchor="end">L14</text>
+      <circle cx="49" cy="203.0" r="2.3" fill="var(--orange)"/>
+      <circle cx="401" cy="203.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.76)"/>
+      <rect class="cell" x="73" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="90" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.60)"/>
+      <rect class="cell" x="107" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="124" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.28)"/>
+      <rect class="cell" x="141" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.51)"/>
+      <rect class="cell" x="158" y="198" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="175" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.70)"/>
+      <rect class="cell" x="192" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.34)"/>
+      <rect class="cell" x="209" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="226" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.33)"/>
+      <rect class="cell" x="243" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.14)"/>
+      <rect class="cell" x="260" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.33)"/>
+      <rect class="cell" x="277" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.54)"/>
+      <rect class="cell" x="294" y="198" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="311" y="198" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="408" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="425" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="442" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.93)"/>
+      <rect class="cell" x="459" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.66)"/>
+      <rect class="cell" x="476" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.52)"/>
+      <rect class="cell" x="493" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.63)"/>
+      <rect class="cell" x="510" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.92)"/>
+      <rect class="cell" x="527" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.57)"/>
+      <rect class="cell" x="544" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.53)"/>
+      <rect class="cell" x="561" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.42)"/>
+      <rect class="cell" x="578" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.16)"/>
+      <rect class="cell" x="595" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.13)"/>
+      <rect class="cell" x="612" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.23)"/>
+      <rect class="cell" x="629" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.20)"/>
+      <rect class="cell" x="646" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.33)"/>
+      <rect class="cell" x="663" y="198" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.40)"/>
+      <circle cx="49" cy="215.0" r="2.3" fill="#9AA5B1"/>
+      <circle cx="401" cy="215.0" r="2.3" fill="var(--orange)"/>
+      <rect class="cell" x="56" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.19)"/>
+      <rect class="cell" x="73" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="90" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="107" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="124" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.78)"/>
+      <rect class="cell" x="141" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.16)"/>
+      <rect class="cell" x="158" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.27)"/>
+      <rect class="cell" x="175" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.25)"/>
+      <rect class="cell" x="192" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="209" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="226" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="243" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.80)"/>
+      <rect class="cell" x="260" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.70)"/>
+      <rect class="cell" x="277" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="294" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.93)"/>
+      <rect class="cell" x="311" y="210" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.20)"/>
+      <rect class="cell" x="408" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="425" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="442" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.28)"/>
+      <rect class="cell" x="459" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.21)"/>
+      <rect class="cell" x="476" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.66)"/>
+      <rect class="cell" x="493" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="510" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.93)"/>
+      <rect class="cell" x="527" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="544" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <rect class="cell" x="561" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.93)"/>
+      <rect class="cell" x="578" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.29)"/>
+      <rect class="cell" x="595" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.18)"/>
+      <rect class="cell" x="612" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.18)"/>
+      <rect class="cell" x="629" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.28)"/>
+      <rect class="cell" x="646" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.29)"/>
+      <rect class="cell" x="663" y="210" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.21)"/>
+      <text class="svgmono" x="42" y="230.2" font-size="8.5" text-anchor="end">L16</text>
+      <text class="svgmono" x="394" y="230.2" font-size="8.5" text-anchor="end">L16</text>
+      <circle cx="49" cy="227.0" r="2.3" fill="var(--purple)"/>
+      <circle cx="401" cy="227.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.42)"/>
+      <rect class="cell" x="73" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.94)"/>
+      <rect class="cell" x="90" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="107" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.34)"/>
+      <rect class="cell" x="124" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="141" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="158" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.20)"/>
+      <rect class="cell" x="175" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.70)"/>
+      <rect class="cell" x="192" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.79)"/>
+      <rect class="cell" x="209" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="226" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.27)"/>
+      <rect class="cell" x="243" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.49)"/>
+      <rect class="cell" x="260" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.13)"/>
+      <rect class="cell" x="277" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="294" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="311" y="222" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.12)"/>
+      <rect class="cell" x="408" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="425" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.92)"/>
+      <rect class="cell" x="442" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.30)"/>
+      <rect class="cell" x="459" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.22)"/>
+      <rect class="cell" x="476" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.41)"/>
+      <rect class="cell" x="493" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.32)"/>
+      <rect class="cell" x="510" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.45)"/>
+      <rect class="cell" x="527" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.28)"/>
+      <rect class="cell" x="544" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.52)"/>
+      <rect class="cell" x="561" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.71)"/>
+      <rect class="cell" x="578" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <rect class="cell" x="595" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.37)"/>
+      <rect class="cell" x="612" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.76)"/>
+      <rect class="cell" x="629" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.75)"/>
+      <rect class="cell" x="646" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.62)"/>
+      <rect class="cell" x="663" y="222" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.77)"/>
+      <circle cx="49" cy="239.0" r="2.3" fill="#9AA5B1"/>
+      <circle cx="401" cy="239.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.20)"/>
+      <rect class="cell" x="73" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.28)"/>
+      <rect class="cell" x="90" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="107" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.92)"/>
+      <rect class="cell" x="124" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.21)"/>
+      <rect class="cell" x="141" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.12)"/>
+      <rect class="cell" x="158" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="175" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.29)"/>
+      <rect class="cell" x="192" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="209" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.38)"/>
+      <rect class="cell" x="226" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="243" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.85)"/>
+      <rect class="cell" x="260" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.72)"/>
+      <rect class="cell" x="277" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="294" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.11)"/>
+      <rect class="cell" x="311" y="234" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.42)"/>
+      <rect class="cell" x="408" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="425" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.82)"/>
+      <rect class="cell" x="442" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.26)"/>
+      <rect class="cell" x="459" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.23)"/>
+      <rect class="cell" x="476" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.51)"/>
+      <rect class="cell" x="493" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.51)"/>
+      <rect class="cell" x="510" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <rect class="cell" x="527" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.17)"/>
+      <rect class="cell" x="544" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.35)"/>
+      <rect class="cell" x="561" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.92)"/>
+      <rect class="cell" x="578" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.92)"/>
+      <rect class="cell" x="595" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.63)"/>
+      <rect class="cell" x="612" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.43)"/>
+      <rect class="cell" x="629" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.74)"/>
+      <rect class="cell" x="646" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.63)"/>
+      <rect class="cell" x="663" y="234" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <text class="svgmono" x="42" y="254.2" font-size="8.5" text-anchor="end">L18</text>
+      <text class="svgmono" x="394" y="254.2" font-size="8.5" text-anchor="end">L18</text>
+      <circle cx="49" cy="251.0" r="2.3" fill="var(--orange)"/>
+      <circle cx="401" cy="251.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.75)"/>
+      <rect class="cell" x="73" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="90" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.89)"/>
+      <rect class="cell" x="107" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.78)"/>
+      <rect class="cell" x="124" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="141" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.27)"/>
+      <rect class="cell" x="158" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="175" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="192" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.89)"/>
+      <rect class="cell" x="209" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="226" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.17)"/>
+      <rect class="cell" x="243" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.30)"/>
+      <rect class="cell" x="260" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="277" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="294" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.13)"/>
+      <rect class="cell" x="311" y="246" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="408" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="425" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.92)"/>
+      <rect class="cell" x="442" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.37)"/>
+      <rect class="cell" x="459" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.86)"/>
+      <rect class="cell" x="476" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.64)"/>
+      <rect class="cell" x="493" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.72)"/>
+      <rect class="cell" x="510" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.19)"/>
+      <rect class="cell" x="527" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.30)"/>
+      <rect class="cell" x="544" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.17)"/>
+      <rect class="cell" x="561" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="578" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.22)"/>
+      <rect class="cell" x="595" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.51)"/>
+      <rect class="cell" x="612" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.31)"/>
+      <rect class="cell" x="629" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.61)"/>
+      <rect class="cell" x="646" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.48)"/>
+      <rect class="cell" x="663" y="246" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.38)"/>
+      <circle cx="49" cy="263.0" r="2.3" fill="#9AA5B1"/>
+      <circle cx="401" cy="263.0" r="2.3" fill="var(--orange)"/>
+      <rect class="cell" x="56" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.25)"/>
+      <rect class="cell" x="73" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.55)"/>
+      <rect class="cell" x="90" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="107" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="124" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.12)"/>
+      <rect class="cell" x="141" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="158" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.77)"/>
+      <rect class="cell" x="175" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="192" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.26)"/>
+      <rect class="cell" x="209" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="226" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.92)"/>
+      <rect class="cell" x="243" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.90)"/>
+      <rect class="cell" x="260" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.11)"/>
+      <rect class="cell" x="277" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="294" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.19)"/>
+      <rect class="cell" x="311" y="258" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.30)"/>
+      <rect class="cell" x="408" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="425" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.89)"/>
+      <rect class="cell" x="442" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.81)"/>
+      <rect class="cell" x="459" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.83)"/>
+      <rect class="cell" x="476" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.85)"/>
+      <rect class="cell" x="493" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.30)"/>
+      <rect class="cell" x="510" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.38)"/>
+      <rect class="cell" x="527" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.47)"/>
+      <rect class="cell" x="544" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <rect class="cell" x="561" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.16)"/>
+      <rect class="cell" x="578" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.23)"/>
+      <rect class="cell" x="595" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.30)"/>
+      <rect class="cell" x="612" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.59)"/>
+      <rect class="cell" x="629" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.91)"/>
+      <rect class="cell" x="646" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.30)"/>
+      <rect class="cell" x="663" y="258" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.35)"/>
+      <text class="svgmono" x="42" y="278.2" font-size="8.5" text-anchor="end">L20</text>
+      <text class="svgmono" x="394" y="278.2" font-size="8.5" text-anchor="end">L20</text>
+      <circle cx="49" cy="275.0" r="2.3" fill="var(--purple)"/>
+      <circle cx="401" cy="275.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="73" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.48)"/>
+      <rect class="cell" x="90" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.76)"/>
+      <rect class="cell" x="107" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="124" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.11)"/>
+      <rect class="cell" x="141" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.14)"/>
+      <rect class="cell" x="158" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.93)"/>
+      <rect class="cell" x="175" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="192" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="209" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.67)"/>
+      <rect class="cell" x="226" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.23)"/>
+      <rect class="cell" x="243" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.84)"/>
+      <rect class="cell" x="260" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="277" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="294" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="311" y="270" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="408" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)"/>
+      <rect class="cell" x="425" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.72)"/>
+      <rect class="cell" x="442" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.83)"/>
+      <rect class="cell" x="459" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.87)"/>
+      <rect class="cell" x="476" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.80)"/>
+      <rect class="cell" x="493" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.82)"/>
+      <rect class="cell" x="510" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.78)"/>
+      <rect class="cell" x="527" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.21)"/>
+      <rect class="cell" x="544" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.17)"/>
+      <rect class="cell" x="561" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.76)"/>
+      <rect class="cell" x="578" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.27)"/>
+      <rect class="cell" x="595" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.23)"/>
+      <rect class="cell" x="612" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.29)"/>
+      <rect class="cell" x="629" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.32)"/>
+      <rect class="cell" x="646" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <rect class="cell" x="663" y="270" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <circle cx="49" cy="287.0" r="2.3" fill="#9AA5B1"/>
+      <circle cx="401" cy="287.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.93)"/>
+      <rect class="cell" x="73" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.28)"/>
+      <rect class="cell" x="90" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.58)"/>
+      <rect class="cell" x="107" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.27)"/>
+      <rect class="cell" x="124" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.71)"/>
+      <rect class="cell" x="141" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="158" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="175" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.25)"/>
+      <rect class="cell" x="192" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.11)"/>
+      <rect class="cell" x="209" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.17)"/>
+      <rect class="cell" x="226" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.15)"/>
+      <rect class="cell" x="243" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.19)"/>
+      <rect class="cell" x="260" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.21)"/>
+      <rect class="cell" x="277" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="294" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="311" y="282" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.78)"/>
+      <rect class="cell" x="408" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="425" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.92)"/>
+      <rect class="cell" x="442" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.85)"/>
+      <rect class="cell" x="459" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.88)"/>
+      <rect class="cell" x="476" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.85)"/>
+      <rect class="cell" x="493" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.70)"/>
+      <rect class="cell" x="510" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.63)"/>
+      <rect class="cell" x="527" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.85)"/>
+      <rect class="cell" x="544" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.25)"/>
+      <rect class="cell" x="561" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.22)"/>
+      <rect class="cell" x="578" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.20)"/>
+      <rect class="cell" x="595" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.20)"/>
+      <rect class="cell" x="612" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.29)"/>
+      <rect class="cell" x="629" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.21)"/>
+      <rect class="cell" x="646" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <rect class="cell" x="663" y="282" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <text class="svgmono" x="42" y="302.2" font-size="8.5" text-anchor="end">L22</text>
+      <text class="svgmono" x="394" y="302.2" font-size="8.5" text-anchor="end">L22</text>
+      <circle cx="49" cy="299.0" r="2.3" fill="var(--orange)"/>
+      <circle cx="401" cy="299.0" r="2.3" fill="#9AA5B1"/>
+      <rect class="cell" x="56" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.11)"/>
+      <rect class="cell" x="73" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="90" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.25)"/>
+      <rect class="cell" x="107" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.18)"/>
+      <rect class="cell" x="124" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.93)"/>
+      <rect class="cell" x="141" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.22)"/>
+      <rect class="cell" x="158" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="175" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.70)"/>
+      <rect class="cell" x="192" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="209" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.67)"/>
+      <rect class="cell" x="226" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="243" y="294" width="15" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+      <rect class="cell" x="260" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.08)"/>
+      <rect class="cell" x="277" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.40)"/>
+      <rect class="cell" x="294" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.86)"/>
+      <rect class="cell" x="311" y="294" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="408" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="425" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.93)"/>
+      <rect class="cell" x="442" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.91)"/>
+      <rect class="cell" x="459" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.64)"/>
+      <rect class="cell" x="476" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.91)"/>
+      <rect class="cell" x="493" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.82)"/>
+      <rect class="cell" x="510" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.88)"/>
+      <rect class="cell" x="527" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.61)"/>
+      <rect class="cell" x="544" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.24)"/>
+      <rect class="cell" x="561" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.33)"/>
+      <rect class="cell" x="578" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.26)"/>
+      <rect class="cell" x="595" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.17)"/>
+      <rect class="cell" x="612" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.18)"/>
+      <rect class="cell" x="629" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.26)"/>
+      <rect class="cell" x="646" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.20)"/>
+      <rect class="cell" x="663" y="294" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.17)"/>
+      <text class="svgmono" x="42" y="314.2" font-size="8.5" text-anchor="end">L23</text>
+      <text class="svgmono" x="394" y="314.2" font-size="8.5" text-anchor="end">L23</text>
+      <circle cx="49" cy="311.0" r="2.3" fill="#9AA5B1"/>
+      <circle cx="401" cy="311.0" r="2.3" fill="var(--orange)"/>
+      <rect class="cell" x="56" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="73" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.27)"/>
+      <rect class="cell" x="90" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="107" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.06)"/>
+      <rect class="cell" x="124" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.35)"/>
+      <rect class="cell" x="141" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.11)"/>
+      <rect class="cell" x="158" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.11)"/>
+      <rect class="cell" x="175" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.85)"/>
+      <rect class="cell" x="192" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.11)"/>
+      <rect class="cell" x="209" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.07)"/>
+      <rect class="cell" x="226" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.20)"/>
+      <rect class="cell" x="243" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.59)"/>
+      <rect class="cell" x="260" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.09)"/>
+      <rect class="cell" x="277" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.83)"/>
+      <rect class="cell" x="294" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.10)"/>
+      <rect class="cell" x="311" y="306" width="15" height="10" rx="1.5" fill="rgba(0,114,178,0.92)"/>
+      <rect class="cell" x="408" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="425" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.8"/>
+      <rect class="cell" x="442" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.91)"/>
+      <rect class="cell" x="459" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.90)"/>
+      <rect class="cell" x="476" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.85)"/>
+      <rect class="cell" x="493" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.51)"/>
+      <rect class="cell" x="510" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.33)"/>
+      <rect class="cell" x="527" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.84)"/>
+      <rect class="cell" x="544" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.58)"/>
+      <rect class="cell" x="561" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.31)"/>
+      <rect class="cell" x="578" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.39)"/>
+      <rect class="cell" x="595" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.22)"/>
+      <rect class="cell" x="612" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.23)"/>
+      <rect class="cell" x="629" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.16)"/>
+      <rect class="cell" x="646" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.20)"/>
+      <rect class="cell" x="663" y="306" width="15" height="10" rx="1.5" fill="rgba(0,158,115,0.18)"/>
+      <g class="node" transform="translate(56,336)">
+        <text class="svgmono" x="0" y="9" font-size="9.5">selection rate:</text>
+        <rect x="96" y="0" width="12" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="0.9"/>
+        <text class="svgmono" x="111" y="8.5" font-size="9">0%</text>
+        <rect x="134" y="0" width="12" height="10" rx="1.5" fill="rgba(0,114,178,0.30)"/>
+        <text class="svgmono" x="149" y="8.5" font-size="9">25%</text>
+        <rect x="172" y="0" width="12" height="10" rx="1.5" fill="rgba(0,114,178,0.54)"/>
+        <text class="svgmono" x="187" y="8.5" font-size="9">50%</text>
+        <rect x="210" y="0" width="12" height="10" rx="1.5" fill="rgba(0,114,178,0.74)"/>
+        <text class="svgmono" x="225" y="8.5" font-size="9">75%</text>
+        <rect x="248" y="0" width="12" height="10" rx="1.5" fill="rgba(0,114,178,0.94)"/>
+        <text class="svgmono" x="263" y="8.5" font-size="9">100%</text>
+        <rect x="308" y="0" width="12" height="10" rx="1.5" fill="#F1F3F5" stroke="var(--orange)" stroke-width="1"/>
+        <text class="svgmono" x="325" y="8.5" font-size="9">0 picks (dead)</text>
+        <rect x="424" y="0" width="12" height="10" rx="1.5" fill="rgba(0,158,115,0.94)" stroke="var(--ink)" stroke-width="0.9"/>
+        <text class="svgmono" x="441" y="8.5" font-size="9">100% (always-on)</text>
+      </g>
+      <g class="node" transform="translate(56,360)">
+        <text class="svgmono" x="0" y="7" font-size="9.5">layer mixer:</text>
+        <circle cx="86" cy="4" r="3" fill="#9AA5B1"/><text class="svgmono" x="94" y="7.5" font-size="9">short conv (LFM3) / Gated DeltaNet (Qwen3.5)</text>
+        <circle cx="352" cy="4" r="3" fill="var(--purple)"/><text class="svgmono" x="360" y="7.5" font-size="9">sliding attn</text>
+        <circle cx="446" cy="4" r="3" fill="var(--orange)"/><text class="svgmono" x="454" y="7.5" font-size="9">full attn</text>
+      </g>
+    </svg>
+    <figcaption><span class="fn">Figure 5</span>Per-layer expert selection frequency across all 22 routed layers (352 experts per model) over 20,480 evaluation positions. Left: freezing routers during whole-model KL on LFM3-1.7B leaves 22 experts unselected on evaluation text (orange borders), including all 14 experts whose weights remained identical across whole-model training. Right: keeping routers active against the oracle on Qwen3.5-0.8B eliminates dead experts (0/352 unselected), yet spontaneously concentrates traffic into 63 near-always-on experts ($\ge 99\%$, with 15 outlined in black at 100.0%).</figcaption>
+  </figure>
+
+  <p>Tracing routing masks across 20,480 evaluation positions exposes two contrasting regimes caused by the
+  absence of an auxiliary load-balancing loss and the choice of router freeze policy during whole-model KL
+  distillation:</p>
+  <ul>
+    <li><strong>Dead experts under frozen routers (LFM3-1.7B).</strong> When routers remain fixed after
+    layer-wise training, 14 of 352 experts have bit-identical weights before and after 7M tokens of
+    whole-model distillation. On the 20,480-position evaluation stream, all 14 receive zero picks (and 22 of
+    352 total receive zero picks), strongly indicating they were never selected during whole-model training.
+    Mean busiest-to-quietest expert share across layers is 9.1% versus 1.5% (uniform split: 6.25%).</li>
+    <li><strong>Emergent shared experts under active routers (Qwen3.5-0.8B).</strong> Updating routers against
+    the greedy oracle during whole-model KL eliminates dead experts entirely: every one of the 352 experts is
+    selected on evaluation text and updates during training. However, load becomes sharply skewed toward
+    low-index slices: 63 of 352 experts are selected on at least 99% of all 20,480 positions, and 15 are
+    selected on 100.0% of tokens. On the 226-token arithmetic trace, layers 4, 6, and 7 each maintain 5
+    always-on experts out of 8 active slots, spontaneously reproducing the shared-plus-routed architecture
+    that DeepSeekMoE builds in explicitly.</li>
+    <li><strong>Cache routing consistency.</strong> Comparing routing masks computed during cached incremental
+    decode against uncached full-sequence forward passes yields 99.2% exact mask agreement on LFM3-1.7B and
+    98.5% on Qwen3.5-0.8B.</li>
+  </ul>
+</section>
+
+<section id="discussion">
+  <h2>8 · Discussion</h2>
+  <p><strong>The necessity of the narrow-dense control.</strong> Viewed solely against the dense teacher or
+  against random routing, 64.9% to 75.9% top-1 recovery for under <span>$</span>3.50 looks promising. Adding
+  an active-width-matched narrow-dense baseline reverses the practical conclusion: at 0.8B to 1.7B scale and
+  a 12.5M-token budget, static norm pruning plus identical KL distillation matches MoE token fidelity within
+  one percentage point while eliminating dispatch overhead and cutting memory usage by 16% to 44%. Any
+  dense-to-MoE upcycling claim should therefore demonstrate clear separation over a matched narrow-dense
+  control.</p>
+  <p><strong>Hardware roofline and model scale.</strong> Sparse routing amortizes fixed dispatch latency only
+  when per-expert GEMMs are large enough to saturate compute units. At Qwen3.5-0.8B's FFN width (11M MACs
+  per layer), unfused top-$k$ selection and token scatter/gather exceed the 5.5M MACs saved per token even at
+  1,024 concurrent requests. At LFM3-1.7B's 4.3× wider FFN and 25% active share, isolated blocks cross over
+  between 64 and 256 requests on unified-memory MPS hardware, yet still trail narrow-dense by more than 2×.
+  Larger base models (7B+) and fused grouped-GEMM kernels shift the crossover threshold downward, though they
+  cannot remove the full-parameter memory footprint intrinsic to keeping all experts resident.</p>
+  <p><strong>Active width and recovery horizon.</strong> Production MoEs trained from scratch (such as
+  LFM2.5-24B-A2B at 3.0× hidden width) and reverse MoE-to-dense studies typically place active FFN width at
+  3× to 5× hidden dimension. Slicing a small dense FFN down to 0.94× (LFM3-1.7B) or 1.75× (Qwen3.5-0.8B)
+  hidden width creates a severe capacity bottleneck, while 12.5M tokens is four orders of magnitude below the
+  200B-token continual pre-training budgets used in LLaMA-MoE and ExpertWeaver. Both KL curves remain on a
+  downward slope at 7M tokens, leaving open whether routed capacity separates from narrow-dense at 100× to
+  1,000× larger distillation budgets.</p>
+</section>
+
+<section id="limits">
+  <h2>9 · Limitations</h2>
+  <ul>
+    <li>The distillation budget is 12.5M tokens (7M whole-model KL). Both MoE and narrow-dense controls were
+    still improving between 2M and 7M tokens, so asymptotic separation between conditional routing and static
+    width reduction is not observed here.</li>
+    <li>Sparse dispatch was benchmarked with unfused PyTorch kernels (per-expert loop and 3-BMM grouped
+    dispatch) in Hugging Face decode loops. Fused grouped-GEMM kernels (as in vLLM, SGLang, or MegaBlocks)
+    would improve MoE throughput and lower the crossover batch size, without changing token quality or weight
+    memory footprint.</li>
+    <li>Distributional evaluation covers 160 separately sampled sequences (2,560 scored positions, one seed).
+    Top-1 differences under roughly 1 percentage point lie within sampling noise, and string-level overlap
+    with FineWeb training shards or base pre-training corpora was not measured.</li>
+    <li>On LFM3-1.7B, stages 0 and 1 were scored on 5,120 positions encompassing the 2,560-position stream
+    used for stages 2 through 4; exact step deltas between stage 1 and stage 2 are therefore not strictly
+    same-sample.</li>
+    <li>GSM8K evaluation uses a 256-new-token cap with thinking disabled. Because dense Qwen3.5-0.8B is verbose
+    without thinking mode, 75 of 100 dense answers hit the token cap, undercounting absolute accuracy across
+    all three Qwen3.5 variants.</li>
+    <li>LFM3-1.7B real-skip and traffic benchmarks ran on Apple M4 (MPS) with decode capped at 64 concurrent
+    requests rather than on a datacenter GPU; multi-GPU expert dispatch and energy consumption were not
+    measured.</li>
+    <li>Experts were formed by contiguous index slicing without activation-based clustering, explicit shared
+    experts, or load-balancing losses. Alternative initializations (such as CMoE or ExpertWeaver) were not
+    ablated at this budget.</li>
+  </ul>
+</section>
+
+<section id="repro">
+  <h2>10 · Reproducibility</h2>
+  <pre># 1. Slice 22 FFN blocks into 16 experts, train linear routers (500k) and layer-wise alignment (5M)
+python run.py --experts 16 --top-k 8 --router-tokens 500000 --expert-tokens 5000000 --out out/run
+
+# 2. Whole-model forward-KL distillation (2M, then +5M tokens; add --router-lr 0 to freeze routers)
+python finetune.py --checkpoint out/run/experts.pt --tokens 2000000 --lr 3e-5 \
+    --router-lr 3.33e-4 --keep-every 4 --data-seed 3 --out out/finetuned-2m
+python finetune.py --checkpoint out/finetuned-2m/finetuned.pt --tokens 5000000 --lr 3e-5 \
+    --router-lr 3.33e-4 --keep-every 4 --data-seed 4 --out out/finetuned-7m
+
+# 3. Parameter-matched narrow-dense control on the identical text stream (skipping 245 router batches)
+python experiments/narrow.py --layer-tokens 5000000 --kl-tokens-first 2000000 \
+    --kl-tokens-second 5000000 --skip-batches 245 --out out/narrow
+
+# 4. GSM8K evaluation, real-skip verification, routing trace, and 1..1024 load sweep
+python experiments/accuracy.py --questions 100 --max-new-tokens 256 --thinking off
+python experiments/real_skip.py --batch-sizes 1 8 32 --seq-len 128
+python experiments/traffic.py --requests 1 4 16 64 256 1024 --prefill 64 --steps 32</pre>
+  <p class="note">Software stack: Python 3.12, PyTorch 2.9.1 (CUDA 12.8; PyTorch 2.13.0 on M4 MPS),
+  Transformers 5.22, and <code>flash-linear-attention 0.6.0</code>. Billed GPU rental was <span>$</span>3.30
+  for LFM3-1.7B (RTX 4090 / RTX 3090, ~85 min of training loops) and <span>$</span>2.36 for Qwen3.5-0.8B
+  (single NVIDIA A40 48 GB at <span>$</span>0.59/h, 4.0 h total pod time including ~151 min of training loops,
+  narrow control, and full load sweeps).</p>
+</section>
+
+<section id="appendix">
+  <h2>Appendix</h2>
+  <details>
+    <summary>Prior work comparison &amp; references</summary>
+    <div class="tbl-wrap" style="margin-top:12px">
+    <table>
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Base</th>
+          <th>Active FFN</th>
+          <th>Recovery objective</th>
+          <th class="n">Budget</th>
+          <th>Measured GPU speed</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="hl"><td><strong>This study</strong></td><td>LFM3-1.7B, Qwen3.5-0.8B</td><td>25%, 50%</td><td>Oracle BCE, layer 1−cos, logit KL</td><td class="n">12.5M</td><td>0.56–0.90× (A40 dec.); 1.89× (M4 blk)</td></tr>
+        <tr><td><a href="https://arxiv.org/abs/2110.01786">MoEfication</a> (ACL '22)</td><td>T5, BERT</td><td>10–30%</td><td>MLP router on greedy target only</td><td class="n">~500k</td><td>1.20× V100 (25% active)</td></tr>
+        <tr><td><a href="https://arxiv.org/abs/2408.04278">LaDiMo</a> (2024)</td><td>LLaMA-2 7B</td><td>~82% (12/32L)</td><td>Layer-wise MSE + profiled policy</td><td class="n">~100k</td><td>+10% throughput (vLLM)</td></tr>
+        <tr><td><a href="https://arxiv.org/abs/2406.16554">LLaMA-MoE</a> (EMNLP '24)</td><td>LLaMA-2 7B</td><td>25% (4/16)</td><td>Continual pre-training (LM loss)</td><td class="n">200B</td><td>Not measured</td></tr>
+        <tr><td><a href="https://arxiv.org/abs/2502.04416">CMoE</a> (ACL '26)</td><td>LLaMA-2, Qwen</td><td>75% (default)</td><td>Analytical + optional LoRA</td><td class="n">0–4M</td><td>+14.8% tok/s (75% active)</td></tr>
+        <tr><td><a href="https://arxiv.org/abs/2501.15316">ToMoE</a> (TMLR '26)</td><td>LLaMA-2, Qwen</td><td>50% (+attn)</td><td>Hypernet masks + logit KL</td><td class="n">20M</td><td>1.32–1.57× (B = 512–1536)</td></tr>
+        <tr><td><a href="https://arxiv.org/abs/2506.09351">DIVE</a> (ACL '25)</td><td>TinyLlama-1.1B</td><td>12.5–25%</td><td>Domain FLAP + two-stage LoRA</td><td class="n">5.5B</td><td>Not measured</td></tr>
+        <tr><td><a href="https://arxiv.org/abs/2602.15521">ExpertWeaver</a> (2026)</td><td>Qwen2.5-7B</td><td>25% (16/64)</td><td>Gate centroids + continual PT</td><td class="n">200B</td><td>1.06× H100, 1.21× A100 (vLLM)</td></tr>
+        <tr><td><a href="https://arxiv.org/abs/2605.26496">Dense2MoE</a> (2026)</td><td>Qwen2.5-0.5B</td><td>Layer fusion</td><td>Continual pre-training</td><td class="n">225B</td><td>~1.13× Thor-U SoC</td></tr>
+        <tr><td><a href="https://arxiv.org/abs/2401.06066">DeepSeekMoE</a> (ACL '24)</td><td>From scratch</td><td>2 shared + 6/64</td><td>Full pre-training</td><td class="n">2T</td><td>FLOPs only</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </details>
+
+  <details>
+    <summary>Representative greedy generations (prompt: 17 * 24)</summary>
+    <pre>Prompt: "What is 17 * 24? Show your steps." (greedy, thinking off, rep_penalty=1.0)
+
+[LFM3-1.7B · dense teacher]
+We need to compute 17 * 24 and show steps. ... 17 * 24 = 17 * (20 + 4) = 17*20 + 17*4
+= 340 + 68 = 408. So answer is 408.
+
+[LFM3-1.7B · upcycled MoE, final 7M KL]
+WeWe need to find the product of 17 and 24. First, let's recall the multiplication rule:
+- Multiply by 2 - Multiply by 3 - Multiply by 4 ... - Multiply by 30 -
+
+[Qwen3.5-0.8B · dense teacher]
+Splits 24 into 20 + 4 and computes 340 + 68 = 408.
+
+[Qwen3.5-0.8B · upcycled MoE, final 7M KL]
+Step 1: Identify the factors. 17 is a prime number. 24 is a prime number.
+Step 3: 17 x 24 = 17 x 24. Step 4: 17 x 24 = 1724. Final Answer: 1724.</pre>
+  </details>
+</section>
+
+<footer>
+  <p>Pasan Gimhana · November 2026 · <a href="../">all research</a> ·
+  text licensed <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></p>
+</footer>
+
+</main>
+
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],throwOnError:false});"></script>
+<script>
+/* reveal figures on scroll (only when JS is present) */
+document.documentElement.classList.add('js-anim');
+const figs = document.querySelectorAll('.fig');
+setTimeout(() => figs.forEach(f => f.classList.add('in')), 2500);
+if ('IntersectionObserver' in window) {
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
+  }, { threshold: 0.2 });
+  figs.forEach(f => io.observe(f));
+} else {
+  figs.forEach(f => f.classList.add('in'));
+}
+
+/* interactive batch-size crossover slider (verified traffic/report.json measurements) */
+const XOVER = [
+  { b: 1, lx: 68, ly: 131.7, rx: 422, ry: 183.3, qDec: '0.56× (22 tok/s)', qNar: '0.81×', qOcc: '50% (1.0/e)', lBlk: '0.68× (17 tok/s)', lNar: '3.59×' },
+  { b: 4, lx: 118, ly: 130.1, rx: 472, ry: 194.8, qDec: '0.57× (82 tok/s)', qNar: '0.94×', qOcc: '77% (2.7/e)', lBlk: '0.36× (36 tok/s)', lNar: '3.18×' },
+  { b: 16, lx: 168, ly: 119.2, rx: 522, ry: 188.0, qDec: '0.65× (382 tok/s)', qNar: '0.95×', qOcc: '93% (8.7/e)', lBlk: '0.55× (119 tok/s)', lNar: '3.82×' },
+  { b: 64, lx: 218, ly: 116.3, rx: 572, ry: 181.5, qDec: '0.67× (1.59k/s)', qNar: '0.93×', qOcc: '98% (32.6/e)', lBlk: '0.73× (306 tok/s)', lNar: '4.02×' },
+  { b: 256, lx: 268, ly: 108.9, rx: 622, ry: 146.2, qDec: '0.73× (3.79k/s)', qNar: '1.02×', qOcc: '100% (128/e)', lBlk: '1.70× (965 tok/s)', lNar: '3.90×' },
+  { b: 1024, lx: 318, ly: 84.6, rx: 672, ry: 139.2, qDec: '0.90× (5.02k/s)', qNar: '1.02×', qOcc: '100% (512/e)', lBlk: '1.89× (1.04k/s)', lNar: '4.32×' }
+];
+const bSlider = document.getElementById('batch-slider');
+const markL = document.getElementById('xover-mark-l');
+const markR = document.getElementById('xover-mark-r');
+const lineL = document.getElementById('xover-line-l');
+const lineR = document.getElementById('xover-line-r');
+const bOut = document.getElementById('batch-out');
+if (bSlider && markL && markR && bOut) {
+  const update = () => {
+    const s = XOVER[+bSlider.value];
+    markL.setAttribute('cx', s.lx);
+    markL.setAttribute('cy', s.ly);
+    markR.setAttribute('cx', s.rx);
+    markR.setAttribute('cy', s.ry);
+    if (lineL) { lineL.setAttribute('x1', s.lx); lineL.setAttribute('x2', s.lx); }
+    if (lineR) { lineR.setAttribute('x1', s.rx); lineR.setAttribute('x2', s.rx); }
+    bOut.innerHTML =
+      'B = <b>' + s.b + '</b> · A40 Qwen dec: <b>' + s.qDec + '</b> (narrow <span class="t">' + s.qNar + '</span>, occ ' + s.qOcc + ')' +
+      ' · M4 LFM3 blk: <b>' + s.lBlk + '</b> (narrow <span class="t">' + s.lNar + '</span>)';
+  };
+  bSlider.addEventListener('input', update);
+  update();
+}
+</script>
+</body>
+</html>

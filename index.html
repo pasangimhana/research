@@ -32,6 +32,7 @@
   .title{font-size:20px; font-weight:600; line-height:1.3; margin:0 0 6px; transition:color .15s}
   .meta{font-family:"JetBrains Mono",monospace; font-size:12px; color:var(--muted); margin:0 0 8px}
   .meta span+span::before{content:"·"; margin:0 8px}
+  .meta span.tag+span.tag::before{content:none; margin:0}
   .desc{font-size:15.5px; color:#3b4744; margin:0; line-height:1.55}
   .tag{display:inline-block; font-family:"JetBrains Mono",monospace; font-size:10.5px;
        background:var(--light); border:1px solid var(--rule); border-radius:3px;
@@ -51,6 +52,54 @@
 </header>
 <main class="wrap">
   <ul class="papers">
+    <li>
+      <a href="lfm3-moe/">
+        <p class="title">Dense-to-MoE upcycling of hybrid language models</p>
+        <p class="meta">
+          <span>November 2026</span>
+          <span>LFM3 &amp; Qwen3.5</span>
+          <span>Mixture-of-Experts</span>
+        </p>
+        <p class="desc">An empirical systems study of 16-expert FFN slicing, oracle-guided KL distillation, parameter-matched narrow-dense controls, and real-skip throughput crossover across LFM3-1.7B and Qwen3.5-0.8B.</p>
+        <p class="meta" style="margin-top:8px">
+          <span class="tag">mixture-of-experts</span>
+          <span class="tag">distillation</span>
+          <span class="tag">systems</span>
+        </p>
+      </a>
+    </li>
+    <li>
+      <a href="deepseek-v3-mla/">
+        <p class="title">Deconstructing DeepSeek-V3 inference cost</p>
+        <p class="meta">
+          <span>November 2026</span>
+          <span>DeepSeek-V3</span>
+          <span>inference systems</span>
+        </p>
+        <p class="desc">Controlled PyTorch rebuild of Multi-Head Latent Attention with weight absorption, fine-grained MoE, and MTP verification paired with a calibrated H800 roofline decomposing a 52× serving cost reduction ($26.75 to $0.52 per 1M output tokens).</p>
+        <p class="meta" style="margin-top:8px">
+          <span class="tag">MLA</span>
+          <span class="tag">MoE</span>
+          <span class="tag">serving economics</span>
+        </p>
+      </a>
+    </li>
+    <li>
+      <a href="bonsai-2-abliteration/">
+        <p class="title">Refusal editing on Ternary Bonsai 2</p>
+        <p class="meta">
+          <span>November 2026</span>
+          <span>Ternary Bonsai 2</span>
+          <span>quantization</span>
+        </p>
+        <p class="desc">Hadamard-unrotated rank-one weight editing and pack-exact 2-bit ternary requantization on Bonsai 2 (4B and 2B). Suppresses holdout cybersecurity refusals from 94% to 0% on 4B (18/18 tools intact) and 78% to 6% on 2B (16/18 tool parity) in native mlx-vlm packs.</p>
+        <p class="meta" style="margin-top:8px">
+          <span class="tag">ternary QAT</span>
+          <span class="tag">refusal</span>
+          <span class="tag">tool calling</span>
+        </p>
+      </a>
+    </li>
     <li>
       <a href="gemma-4-abliteration/">
         <p class="title">Removing the refusal direction from Gemma 4 12B</p>
